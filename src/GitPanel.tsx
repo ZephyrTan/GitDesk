@@ -1,7 +1,13 @@
+import { notify, gitResult } from './toast'
+import { present } from './ToastHost'
+import { failureOf, type Failure } from './gitError'
+import { GitFailure } from './GitFailure'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowRight,
+  ScanSearch,
+  TextSelect,
   Sparkles,
   CheckCircle2,
   ChevronRight,
@@ -17,8 +23,8 @@ import {
   AlertTriangle,
   FolderGit2,
 } from 'lucide-react'
-import { BranchPicker } from './BranchPicker'
-import { SidebarHandle } from './SidebarHandle'
+import { BranchPicker, BranchSelect } from './BranchPicker'
+import { ResizeHandle } from './ResizeHandle'
 import { ModelSettings } from './ModelSettings'
 import { name, type Item, type Note, type Review, type CommitAi } from './model'
 import {
@@ -28,9 +34,11 @@ import {
   selectedFiles,
   names,
   shortRef,
+  switchChoices,
   mockInfo,
   mockPlan,
   mrDraft,
+  confirmationFor,
   type MrDraft,
   type Receipt,
   type Action,
@@ -45,6 +53,8 @@ import { ConflictFeedback } from './ConflictFeedback'
 import { ConflictEditor } from './ConflictEditor'
 import { fileTree } from './tree'
 import { FileTree, indent } from './FileTree'
+import { BlockPicker } from './BlockPicker'
+import type { BlockSelection, Candidate } from './git'
 import { AiWriter } from './AiWriter'
 
 const sections = [
@@ -57,7 +67,12 @@ const sections = [
   ['fetch', '获取远端', CloudDownload],
 ] as const
 type View = (typeof sections)[number][0]
-export type CommitDraft = { message: string; selected: Set<string>; generatedFor?: string }
+export type CommitDraft = {
+  parts?: Map<string, BlockSelection>
+  message: string
+  selected: Set<string>
+  generatedFor?: string
+}
 type Props = {
   drafts: Map<string, CommitDraft>
   commitAi?: CommitAi
@@ -83,6 +98,11 @@ function Changes({ commits, select }: { commits: Revision[]; select?: (sha: stri
           <span title={c.subject}>
             {c.subject.length > 200 ? Array.from(c.subject).slice(0, 200).join('') : c.subject}
           </span>
+          {c.author && (
+            <small className="commit-author" title={c.author}>
+              {c.author}
+            </small>
+          )}
           <small>{c.date}</small>
           {select && (
             <button onClick={() => select(c.id)}>
@@ -107,22 +127,22 @@ function RefPicker({
   label: string
   placeholder: string
 }) {
-  return (
-    <label className="git-field">
-      {label}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{placeholder}</option>
-        {refs.map((r) => (
-          <option value={r} key={r}>
-            {r.startsWith('refs/remotes/') ? '远端' : '本地'} · {shortRef(r)}
-          </option>
-        ))}
-      </select>
-    </label>
+  const options = useMemo(
+    () => [
+      { label: placeholder, value: '' },
+      ...refs.map((value) => {
+        const remote = value.startsWith('refs/remotes/')
+        return { value, label: shortRef(value), remote, hint: remote ? '远端' : '本地' }
+      }),
+    ],
+    [refs, placeholder],
   )
-}
-function guardBranch(action: Action, plan: Plan) {
-  return action.kind === 'mergeRequest' ? plan.target : plan.branch
+  return (
+    <div className="git-field">
+      {label}
+      <BranchSelect label={label} options={options} value={value} onChange={onChange} />
+    </div>
+  )
 }
 function Preview({
   plan,
@@ -137,19 +157,24 @@ function Preview({
   confirmation: string
   setConfirmation: (v: string) => void
 }) {
-  const guard = guardBranch(action, plan)
   const [limit, more] = useState(150)
   return (
     <div className="git-content">
-      <div className="git-caption">{names[action.kind]}预览</div>
-      <h3>{plan.summary || plan.target}</h3>
-      {action.kind === 'mergeRequest' && (
+      {action.kind === 'mergeRequest' ? (
         <>
-          <div className="git-message">
-            <strong>{action.title}</strong>
-            {action.description && '\n\n' + action.description}
+          <div className="git-caption">创建 MR 预览{plan.protect && ' · 目标是重要分支'}</div>
+          <h3>{action.title}</h3>
+          <div className="mr-destination">
+            <Flow from={plan.branch} to={plan.target} />
+            <small>{sample ? '示例项目' : plan.summary}</small>
           </div>
-          <p>确认后在 GitLab.com 创建同项目合并请求，可能触发通知和 CI。审批与合并在 GitLab 进行。</p>
+          {action.description && <div className="git-message">{action.description}</div>}
+          <p>创建后可能触发 GitLab 通知和 CI。请在 GitLab 中完成审批与合并。</p>
+        </>
+      ) : (
+        <>
+          <div className="git-caption">{names[action.kind]}预览</div>
+          <h3>{plan.summary || plan.target}</h3>
         </>
       )}
       {action.kind === 'resolve' && (
@@ -206,13 +231,13 @@ function Preview({
           </div>
         </>
       )}
-      {plan.protect && !plan.blocked && (
+      {action.kind !== 'mergeRequest' && plan.protect && !plan.blocked && (
         <label className="git-field git-guard">
-          {action.kind === 'mergeRequest' ? '目标是重要分支' : '当前是重要分支'}，输入 {guard} 确认
+          当前是重要分支，输入 {plan.branch} 确认
           <input
             autoComplete="off"
             value={confirmation}
-            placeholder={guard}
+            placeholder={plan.branch}
             onChange={(e) => setConfirmation(e.target.value)}
           />
         </label>
@@ -248,29 +273,33 @@ export function GitPanel({
     [target, setTarget] = useState(''),
     [create, setCreate] = useState(false)
   const [scope, setScope] = useState(entry?.file)
+  const [editTarget, setEditTarget] = useState(false)
   const [mrEdits, setMrEdits] = useState<Partial<MrDraft>>({})
   const mr = useMemo(() => mrDraft(info, mrEdits), [info, mrEdits])
   const [pushed, setPushed] = useState(false)
   const draftKey = JSON.stringify([root, repo?.branch, repo?.base, scope])
   const [, redraw] = useState(0)
-  const [ai, showAi] = useState(false)
+  const [ai, showAi] = useState<'commit' | 'review'>()
+  const [picker, pickBlocks] = useState<Candidate>()
   const [editor, setEditor] = useState<{ plan: Plan; action: Action }>()
-  const { message, selected, generatedFor } = drafts.get(draftKey) ?? {
+  const { message, selected, generatedFor, parts } = drafts.get(draftKey) ?? {
+    parts: undefined,
     message: '',
     selected: new Set<string>(scope ? [scope] : []),
   }
   function setMessage(value: string, origin?: string) {
-    drafts.set(draftKey, { selected, message: value, generatedFor: origin })
+    drafts.set(draftKey, { selected, parts, message: value, generatedFor: origin })
     redraw((x) => x + 1)
   }
-  function choose(value: Set<string>) {
-    drafts.set(draftKey, { message, selected: value, generatedFor })
+  function choose(value: Set<string>, nextParts = new Map(parts)) {
+    for (const key of nextParts.keys()) if (!value.has(key)) nextParts.delete(key)
+    drafts.set(draftKey, { message, selected: value, generatedFor, parts: nextParts })
     redraw((x) => x + 1)
   }
   const [pending, setPending] = useState<{ plan: Plan; action: Action }>(),
     [confirmation, confirm] = useState('')
   const [busy, setBusy] = useState(''),
-    [error, setError] = useState(''),
+    [error, setError] = useState<Failure | null>(null),
     [receipt, setReceipt] = useState('')
   const [reload, bump] = useState(0)
   const [historyRef, historyFrom] = useState('')
@@ -284,14 +313,26 @@ export function GitPanel({
   const tree = useMemo(() => fileTree(files, (f) => f.item.file.path, bulkEligible), [files])
   const folder = useMemo(() => folderSelection(tree.files, selected), [tree, selected])
   const ready = useMemo(() => files.filter(bulkEligible), [files])
-  const picks = useMemo(() => selectedFiles(files, selected), [files, selected])
+  const picks = useMemo(() => selectedFiles(files, selected, parts), [files, selected, parts])
+  const partialCount = picks.reduce((sum, f) => sum + (f.blocks?.ids.length ?? 0), 0)
   const allPicked = !!picks.length && ready.every((f) => selected.has(f.id))
   const fingerprint = JSON.stringify([info?.head, picks])
   const stale = !!generatedFor && generatedFor !== fingerprint
   const branch = info?.branch || repo?.branch || ''
   const valid = !!info && !!repo && !repo.error && !saveError && !info.busy && info.branch === repo.branch
   const working = !!busy || !repo
-  const other = info?.refs.filter((r) => r !== 'refs/heads/' + branch) ?? []
+  const other = useMemo(() => info?.refs.filter((r) => r !== 'refs/heads/' + branch) ?? [], [info, branch])
+  const suggestions = useMemo(() => {
+    if (!create) return []
+    const names = new Set(
+      info
+        ? switchChoices(info)
+            .filter((c) => c.remote && c.source === c.ref)
+            .map((c) => c.label.slice(c.label.indexOf('/') + 1))
+        : [],
+    )
+    return Array.from(names).map((n) => ({ label: n, value: n, hint: '仅填入名称' }))
+  }, [create, info])
   const activeRemote = info?.remotes.includes(remote)
     ? remote
     : info?.remotes.includes('origin')
@@ -299,8 +340,8 @@ export function GitPanel({
       : info?.remotes[0] || ''
   useEffect(() => {
     const modal = box.current!
-    modal.showModal()
-    return () => modal.close()
+    const dismissDialog = present(modal)
+    return dismissDialog
   }, [])
   useEffect(() => {
     if (!repo || repo.error) {
@@ -319,7 +360,8 @@ export function GitPanel({
         if (!canceled) setInfo(data)
       } catch (e) {
         if (!canceled) {
-          setError(String(e))
+          setError(failureOf(e))
+          notify('仓库状态读取失败，请查看 Git 操作提示', 'error')
           setInfo(undefined)
         }
       } finally {
@@ -337,6 +379,7 @@ export function GitPanel({
     setMrEdits({})
   }
   function go(view: View) {
+    setEditTarget(false)
     setMode(view)
     setSource('')
     setTarget('')
@@ -344,7 +387,7 @@ export function GitPanel({
     setCreate(false)
     setPending(undefined)
     confirm('')
-    setError('')
+    setError(null)
     setReceipt('')
   }
   async function sync() {
@@ -366,35 +409,48 @@ export function GitPanel({
           ? '核对远端…'
           : '检查改动…',
     )
-    setError('')
+    setError(null)
     setReceipt('')
     confirm('')
     try {
       await saved()
       const request = { path: root, branch, head: info.head, action }
       const plan = sample ? mockPlan(info, action) : await invoke<Plan>('git_preview', { request })
+      setEditTarget(false)
       setPending({ plan, action })
+      if (plan.blocked)
+        notify(
+          action.kind === 'mergeRequest' && plan.blocked.startsWith('已有同方向 MR')
+            ? '已有同方向 MR，可直接在浏览器打开'
+            : plan.conflicts?.length
+              ? '合并存在冲突，请先解决冲突'
+              : names[action.kind] + '暂时无法执行，请查看预览',
+          'warning',
+          'git',
+        )
     } catch (e) {
-      setError(String(e))
+      setError(failureOf(e))
+      notify(names[action.kind] + '预览失败，请查看报错信息', 'error', 'git')
       await sync()
     } finally {
       setBusy('')
       lock.current = false
     }
   }
+  const approved = pending ? confirmationFor(pending.action, pending.plan, confirmation) : null
   async function execute() {
-    if (sample || working || lock.current || !pending || pending.plan.blocked || !valid) return
+    if (sample || working || lock.current || !pending || approved === null || !valid) return
     lock.current = true
     setBusy('正在' + names[pending.action.kind] + '…')
-    setError('')
+    setError(null)
     try {
       const { message: receiptText, pushError } = await invoke<Receipt>('git_execute', {
         token: pending.plan.token,
-        confirmation,
+        confirmation: approved,
       })
       const combined = pending.action.kind === 'commitAndPush'
       setPushed((pending.action.kind === 'push' || combined) && !pushError)
-      if (pushError) setError(pushError)
+      if (pushError) setError(failureOf(pushError))
       if (pending.action.kind === 'commit' || combined) {
         drafts.delete(draftKey)
         setScope(undefined)
@@ -404,12 +460,21 @@ export function GitPanel({
       historyFrom('')
       if (pending.action.kind === 'mergeRequest') setMrEdits({})
       setReceipt(receiptText)
+      const result = gitResult(names[pending.action.kind], receiptText, pushError)
+      notify(result.text, result.tone, 'git')
       if (['commit', 'commitAndPush', 'merge', 'resolve', 'cherryPick'].includes(pending.action.kind))
         setMode('push')
       else if (pending.action.kind === 'fetch') setMode('merge')
       else if (['create', 'switch'].includes(pending.action.kind)) setMode('branches')
     } catch (e) {
-      setError(String(e))
+      const failed = failureOf(e)
+      setError(failed)
+      if (/请先核实|未能核实|勿重复|不要重复|可能已|已变为|已启动|已切换/.test(failed.message)) {
+        notify('操作结果待核实，请先检查状态，勿重复执行', 'warning', 'git')
+      } else {
+        const cause = failed.issues.length ? '，请查看报错详情' : '，请查看具体原因'
+        notify(names[pending.action.kind] + '失败' + cause, 'error', 'git')
+      }
     } finally {
       setPending(undefined)
       setEditor(undefined)
@@ -456,6 +521,15 @@ export function GitPanel({
         <div className="git-heading">
           <h3>{scope ? '仅提交此文件' : '选择提交文件'}</h3>
           <span className="grow" />
+          <button
+            className="review-trigger"
+            title="核对脱敏差异后，交给当前模型审阅"
+            disabled={!picks.length || working || !valid || sample}
+            onClick={() => showAi('review')}
+          >
+            <ScanSearch size={14} />
+            AI 审阅
+          </button>
           {scope ? (
             <button onClick={() => setScope(undefined)}>查看全部改动</button>
           ) : (
@@ -473,7 +547,7 @@ export function GitPanel({
           <small>
             {files.some((f) => f.hasNote)
               ? '有未解决批注的文件需逐个勾选。'
-              : '可直接勾选，点右侧状态查看差异。'}
+              : '勾选整份文件，或选择要提交的代码块。'}
             {!scope && (repo?.files.length ?? 0) > files.length ? '已提交的分支改动不重复列入。' : ''}
           </small>
         )}
@@ -506,8 +580,16 @@ export function GitPanel({
                 />
               )
             }}
-            renderFile={({ item, id, reason, label, hasNote }, depth) => {
+            renderFile={(candidate, depth) => {
+              const { item, id, reason, label, hasNote } = candidate
               const f = item.file
+              const part = parts?.get(id)
+              const canSplit =
+                !reason &&
+                !sample &&
+                f.head &&
+                (f.staged ? f.indexMode : f.mode) === f.headMode &&
+                ['100644', '100755'].includes(f.headMode)
               return (
                 <div
                   style={{ paddingLeft: indent(depth) }}
@@ -519,6 +601,9 @@ export function GitPanel({
                       type="checkbox"
                       aria-label={f.path}
                       disabled={!!reason}
+                      ref={(el) => {
+                        if (el) el.indeterminate = !!part
+                      }}
                       checked={!reason && selected.has(id)}
                       onChange={() => {
                         const next = new Set(selected)
@@ -531,6 +616,23 @@ export function GitPanel({
                     <span>{name(f.path)}</span>
                   </label>
                   <small>{label}</small>
+                  {canSplit ? (
+                    <button
+                      className={'pick-blocks' + (part ? ' partial' : '')}
+                      title={'选择代码块 · ' + f.path}
+                      disabled={working || !valid}
+                      onClick={() => pickBlocks(candidate)}
+                    >
+                      <TextSelect size={13} />
+                      {part ? part.ids.length + ' / ' + part.total + ' 块' : '选代码块'}
+                    </button>
+                  ) : (
+                    !sample && (
+                      <span className="whole-file" title="按整份文件提交">
+                        整份文件
+                      </span>
+                    )
+                  )}
                   <button
                     className={reason || hasNote ? 'needs' : ''}
                     onClick={() => review(item, scope)}
@@ -584,7 +686,7 @@ export function GitPanel({
                     : '先查看脱敏差异，确认后发送给所选模型'
               }
               disabled={!picks.length || working || !valid || sample}
-              onClick={() => showAi(true)}
+              onClick={() => showAi('commit')}
             >
               <Sparkles size={14} />
               AI 生成
@@ -598,6 +700,31 @@ export function GitPanel({
             maxLength={4000}
           />
         </div>
+        {picker && info && (
+          <BlockPicker
+            key={picker.id}
+            head={info.head}
+            candidate={picker}
+            selected={selected.has(picker.id)}
+            part={parts?.get(picker.id)}
+            saved={saved}
+            close={() => pickBlocks(undefined)}
+            apply={(on, part) => {
+              const next = new Set(selected),
+                nextParts = new Map(parts)
+              if (on) next.add(picker.id)
+              else next.delete(picker.id)
+              if (part) nextParts.set(picker.id, part)
+              else nextParts.delete(picker.id)
+              choose(next, nextParts)
+              pickBlocks(undefined)
+              notify(
+                !on ? '已移出本次提交' : part ? '已选择 ' + part.ids.length + ' 个代码块' : '已选择整个文件',
+                'success',
+              )
+            }}
+          />
+        )}
         {ai && info && (
           <AiWriter
             key={JSON.stringify([draftKey, fingerprint, commitAi])}
@@ -606,18 +733,21 @@ export function GitPanel({
               path: root,
               branch,
               head: info.head,
-              action: { kind: 'commit', files: picks, message: '' },
+              action:
+                ai === 'review'
+                  ? { kind: 'review', files: picks }
+                  : { kind: 'commit', files: picks, message: '' },
             }}
             saved={saved}
             existing={message}
-            close={() => showAi(false)}
+            close={() => showAi(undefined)}
             apply={(v) => {
               setMessage(v, fingerprint)
-              showAi(false)
+              showAi(undefined)
             }}
           />
         )}
-        <small>每个勾选文件优先提交暂存版本，否则提交工作区版本。未勾选的文件保持原样。</small>
+        <small>有暂存时从暂存区选取，否则从工作区选取。未选改动保留在原处。</small>
       </div>
     )
   else if (mode === 'mr')
@@ -626,6 +756,7 @@ export function GitPanel({
         info={info}
         remote={activeRemote}
         setRemote={changeRemote}
+        editTarget={editTarget}
         value={mr}
         update={(patch) => setMrEdits((old) => ({ ...old, ...patch }))}
         sample={sample}
@@ -653,7 +784,7 @@ export function GitPanel({
             />
             <p>
               {mode === 'push'
-                ? '预览时连接远端，核对同名分支和提交。不会强制推送。'
+                ? '确认推送时，远端没有同名分支就自动创建。已有分支只做快进更新。'
                 : '更新本地远端分支引用，不切换分支、不合并、不删除旧引用。'}
             </p>
             {mode === 'push' && !!info.history.length && (
@@ -681,14 +812,17 @@ export function GitPanel({
         </div>
         {create ? (
           <>
-            <label className="git-field">
+            <div className="git-field">
               新分支名
-              <input
+              <BranchSelect
+                label="新分支名"
                 placeholder="feature/order-check"
+                editable
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
+                onChange={setTarget}
+                options={suggestions}
               />
-            </label>
+            </div>
             <Flow from={branch} to={target || '选择目标'} />
             <p>将从当前 HEAD 创建并切换，现有改动随工作区保留。</p>
           </>
@@ -729,7 +863,7 @@ export function GitPanel({
           value={historyRef}
           onChange={(s) => {
             historyFrom(s)
-            setError('')
+            setError(null)
           }}
           placeholder={'当前分支 · ' + branch}
         />
@@ -750,7 +884,7 @@ export function GitPanel({
       ref={box}
       onCancel={(e) => {
         e.preventDefault()
-        if (!lock.current && !editor && !ai) close()
+        if (!lock.current && !editor && !ai && !picker) close()
       }}
     >
       {editor && editor.action.kind === 'merge' && editor.plan.conflicts ? (
@@ -766,11 +900,11 @@ export function GitPanel({
           saved={saved}
           source={shortRef(editor.action.source)}
           busy={busy}
-          error={error}
+          error={error?.message ?? ''}
           sample={sample}
           exit={() => {
             setEditor(undefined)
-            setError('')
+            setError(null)
           }}
           preview={(files) => {
             if (editor.action.kind === 'merge')
@@ -791,11 +925,7 @@ export function GitPanel({
                   <span className="hint">仅在本地合并</span>
                 </header>
                 {content}
-                {error && (
-                  <div role="alert" className="git-error">
-                    {error}
-                  </div>
-                )}
+                {error && <GitFailure key={error.message} error={error} />}
                 <footer>
                   <span className="hint">{busy || '请暂停 AI 写入，确认后将创建合并提交。'}</span>
                   <span className="grow" />
@@ -812,11 +942,7 @@ export function GitPanel({
                   {!pending.plan.blocked && (
                     <button
                       className="primary"
-                      disabled={
-                        !valid ||
-                        working ||
-                        (pending.plan.protect && confirmation !== guardBranch(pending.action, pending.plan))
-                      }
+                      disabled={!valid || working || approved === null}
                       onClick={execute}
                     >
                       确认合并
@@ -863,7 +989,7 @@ export function GitPanel({
               title="刷新仓库"
               disabled={working || !!pending}
               onClick={() => {
-                setError('')
+                setError(null)
                 sync()
               }}
             >
@@ -876,18 +1002,12 @@ export function GitPanel({
           <div className="git-layout">
             <div className="git-tabs">
               {sections.map(([key, label, Icon]) => (
-                <button
-                  key={key}
-                  className={key === 'mr' ? 'git-mr-tab' : undefined}
-                  disabled={working}
-                  aria-pressed={mode === key}
-                  onClick={() => go(key)}
-                >
+                <button key={key} disabled={working} aria-pressed={mode === key} onClick={() => go(key)}>
                   <Icon size={17} />
                   {label}
                 </button>
               ))}
-              <SidebarHandle pane="operations" />
+              <ResizeHandle pane="operations" />
               <span className="grow" />
               <small>
                 {sample ? '示例模式' : info?.head ? 'HEAD  ' + info.head.slice(0, 8) : '本地仓库'}
@@ -905,18 +1025,17 @@ export function GitPanel({
                   仓库已移出，请关闭后重新选择。
                 </div>
               )}
-              {(error ||
-                repo?.error ||
-                saveError ||
-                info?.busy ||
-                (info && info.branch !== repo?.branch)) && (
-                <div className="git-error" role="alert">
-                  <AlertTriangle size={16} />
-                  {error ||
-                    repo?.error ||
-                    saveError ||
-                    (info?.busy ? '有未完成的 Git 操作或锁，请先处理再刷新。' : '当前分支已改变，请刷新。')}
-                </div>
+              {error ? (
+                <GitFailure key={error.message} error={error} />
+              ) : (
+                (repo?.error || saveError || info?.busy || (info && info.branch !== repo?.branch)) && (
+                  <div className="git-error" role="alert">
+                    <AlertTriangle size={16} />
+                    {repo?.error ||
+                      saveError ||
+                      (info?.busy ? '有未完成的 Git 操作或锁，请先处理再刷新。' : '当前分支已改变，请刷新。')}
+                  </div>
+                )
               )}
               {content}
             </div>
@@ -926,15 +1045,24 @@ export function GitPanel({
               {busy ||
                 (sample
                   ? '示例只供预览，添加本地仓库后即可操作'
-                  : pending
-                    ? '确认前请暂停 AI 写入'
-                    : mode === 'commit'
-                      ? '已勾选 ' + picks.length + ' / ' + files.length + ' 个文件'
-                      : mode === 'history'
-                        ? '挑选前会检查冲突'
-                        : mode === 'branches' && !create
-                          ? '切换前请先处理未提交和未跟踪的文件'
-                          : '预览后再确认执行')}
+                  : mode === 'mr'
+                    ? pending
+                      ? '仅发起审批，不会自动合并'
+                      : '核对目标和提交后再创建'
+                    : pending
+                      ? '确认前请暂停 AI 写入'
+                      : mode === 'commit'
+                        ? '已勾选 ' +
+                          picks.length +
+                          ' / ' +
+                          files.length +
+                          ' 个文件' +
+                          (partialCount ? ' · 部分选取 ' + partialCount + ' 块' : '')
+                        : mode === 'history'
+                          ? '挑选前会检查冲突'
+                          : mode === 'branches' && !create
+                            ? '切换前请先处理未提交和未跟踪的文件'
+                            : '预览后再确认执行')}
             </span>
             <span className="grow" />
             {pending ? (
@@ -943,11 +1071,12 @@ export function GitPanel({
                   className="outline"
                   disabled={working}
                   onClick={() => {
+                    setEditTarget(pending.action.kind === 'mergeRequest')
                     setPending(undefined)
                     confirm('')
                   }}
                 >
-                  返回修改
+                  {pending.action.kind === 'mergeRequest' ? '修改目标分支' : '返回修改'}
                 </button>
                 {pending.action.kind === 'merge' && pending.plan.blocked && pending.plan.files.length > 0 && (
                   <ConflictFeedback
@@ -972,11 +1101,7 @@ export function GitPanel({
                   <button
                     className="primary"
                     onClick={execute}
-                    disabled={
-                      !valid ||
-                      working ||
-                      (pending.plan.protect && confirmation !== guardBranch(pending.action, pending.plan))
-                    }
+                    disabled={!valid || working || approved === null}
                   >
                     确认{names[pending.action.kind]}
                   </button>
@@ -1014,7 +1139,9 @@ export function GitPanel({
                     <button
                       className="outline"
                       title={
-                        activeRemote ? '预览提交并推送到 ' + activeRemote + '/' + branch : '请先配置远端'
+                        activeRemote
+                          ? '预览提交并推送到 ' + activeRemote + '/' + branch + '，远端无同名分支时自动创建'
+                          : '请先配置远端'
                       }
                       disabled={!activeRemote || !enabled || !valid || working}
                       onClick={() => preview({ ...action, kind: 'commitAndPush', remote: activeRemote })}
@@ -1030,7 +1157,7 @@ export function GitPanel({
                     disabled={!enabled || !valid || working}
                     onClick={() => preview(action)}
                   >
-                    预览{action.kind === 'mergeRequest' ? 'MR' : names[action.kind]} <ArrowRight size={15} />
+                    预览{action.kind === 'mergeRequest' ? ' MR' : names[action.kind]} <ArrowRight size={15} />
                   </button>
                 )}
               </>
@@ -1038,6 +1165,8 @@ export function GitPanel({
           </footer>
         </>
       )}
+      <ResizeHandle pane={editor ? 'mergeWidth' : 'gitWidth'} />
+      <ResizeHandle pane={editor ? 'mergeHeight' : 'gitHeight'} />
     </dialog>
   )
 }

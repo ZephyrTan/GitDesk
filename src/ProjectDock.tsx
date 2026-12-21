@@ -1,14 +1,32 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { notify } from './toast'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronDown, ChevronUp, Plus, RefreshCw, Square, TerminalSquare, X } from 'lucide-react'
 import { name, type Source } from './model'
-import { runtime, type Session, type ToolRequest, type Tools, type Project } from './projectTools'
+import {
+  neighbourAfterClose,
+  projectGroups,
+  resumeProject,
+  resumeTab,
+  runtime,
+  type Session,
+  type ToolRequest,
+  type Tools,
+  type Project,
+} from './projectTools'
 import { ScriptList } from './ScriptList'
+import { ResizeHandle } from './ResizeHandle'
 import './projectDock.css'
 
 const TerminalView = lazy(() => import('./TerminalView'))
+const sessionScopes = [
+  { all: false, label: '本项目', title: '只显示当前项目的会话' },
+  { all: true, label: '全部', title: '显示所有项目的会话' },
+]
 type Props = {
   request: ToolRequest
+  projects: Project[]
+  switchProject: (request: ToolRequest) => void
   sources: Source[]
   setNode: (source: string, version: string) => void
   running: Map<number, string>
@@ -16,20 +34,42 @@ type Props = {
   dismiss: () => void
 }
 
-export function ProjectDock({ request, sources, setNode, running, saved, dismiss }: Props) {
+export function ProjectDock({
+  request,
+  projects,
+  switchProject,
+  sources,
+  setNode,
+  running,
+  saved,
+  dismiss,
+}: Props) {
   const [target, setTarget] = useState<Project>(request)
   const [pane, show] = useState<'terminal' | 'scripts' | 'node'>(request.action)
   const [tools, setTools] = useState<Tools>()
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (error) notify(error, 'error')
+  }, [error])
   const [sessions, setSessions] = useState<Session[]>([])
+  const [allSessions, setAllSessions] = useState(false)
+  const tabStrip = useRef<HTMLDivElement>(null)
   const [active, activate] = useState<number>()
   const [ending, end] = useState<number>()
   const [collapsed, collapse] = useState(false)
-  const [busy, working] = useState(false)
+  const [activity, working] = useState<'launch' | 'close'>()
+  const busy = !!activity
+  const groups = useMemo(() => projectGroups(projects, sessions), [projects, sessions])
+  const group = groups.find((g) => g.project.source === target.source)
+  // The scan list is briefly empty when workspaces change. Keep mounted PTYs alive.
+  const projectTabs = group?.tabs ?? sessions.filter((tab) => tab.source === target.source)
+  const tabs = allSessions ? sessions : projectTabs
+  const lastTab = useRef(new Map<string, number>())
+  const pending = tabs.find((s) => s.id === ending && !s.exit)
   const ticket = useRef(0)
   const starting = useRef(false)
   const source = sources.find((s) => s.root === target.source)
-  const current = sessions.find((s) => s.id === active)
+  const current = projectTabs.find((s) => s.id === active)
   const visible = source && pane === 'terminal' && current?.root === target.root ? current : undefined
   const { node, missing, canRun } = tools
     ? runtime(tools, source?.node)
@@ -41,7 +81,7 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
       return
     }
     starting.current = true
-    working(true)
+    working('launch')
     setError('')
     const sequence = ticket.current
     try {
@@ -54,10 +94,16 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
         return
       }
       running.set(id, project.source)
+      notify(
+        name(project.root) + ' · ' + (script ? 'npm ' + script + ' 已启动' : '终端已打开'),
+        'success',
+        'session-' + id,
+      )
       setSessions((prev) => [
         ...prev,
         { id, root: project.root, source: project.source, node: selected, script },
       ])
+      lastTab.current.set(project.source, id)
       activate(id)
       show('terminal')
       end(undefined)
@@ -66,7 +112,7 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
       setError(String(e))
     } finally {
       starting.current = false
-      working(false)
+      working(undefined)
     }
   }
   async function open(project: Project, action: ToolRequest['action'], start = false) {
@@ -87,13 +133,33 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
       if (ticket.current !== seq) return
       setTools(data)
       const version = runtime(data, sources.find((s) => s.root === project.source)?.node)
-      if (start && !version.missing) await launch(project, data, version.node)
+      if (version.missing) notify('未找到所选 Node 版本，请重新选择', 'warning')
+      else if (start) await launch(project, data, version.node)
     } catch (e) {
       if (ticket.current === seq) setError(String(e))
     }
   }
   useEffect(() => {
-    void open(request, request.action, request.action === 'terminal')
+    if (request.resume) {
+      const tab = resumeTab(
+        sessions.filter((s) => s.source === request.source),
+        lastTab.current.get(request.source),
+      )
+      activate(tab?.id)
+      if (tab && (request.unavailable || tab.root !== request.root)) {
+        ++ticket.current
+        setTools(undefined)
+        setTarget({ ...tab, unavailable: true })
+        show('terminal')
+        collapse(false)
+        end(undefined)
+        setError('项目暂时不可用，仍可查看和关闭已有会话。')
+        return
+      }
+      void open(request, request.action === 'terminal' && !tab ? 'scripts' : request.action)
+    } else {
+      void open(request, request.action, request.action === 'terminal')
+    }
   }, [request])
   useEffect(
     () => () => {
@@ -104,35 +170,68 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
   useEffect(() => {
     setSessions((prev) => prev.filter((tab) => sources.some((s) => s.root === tab.source)))
   }, [sources])
+  useEffect(() => {
+    const strip = tabStrip.current
+    if (!strip || !visible) return
+    const reveal = () => {
+      const tab = strip.querySelector('.session-tab:has([aria-pressed="true"])')
+      if (!tab) return
+      const bounds = strip.getBoundingClientRect()
+      const rect = tab.getBoundingClientRect()
+      if (rect.left < bounds.left) strip.scrollLeft += Math.floor(rect.left - bounds.left) - 8
+      else if (rect.right > bounds.right) strip.scrollLeft += Math.ceil(rect.right - bounds.right) + 8
+    }
+    const observer = new ResizeObserver(reveal)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [allSessions, collapsed, visible?.id])
   const select = (tab: Session) => {
     end(undefined)
+    lastTab.current.set(tab.source, tab.id)
+    if (tab.source !== target.source || tab.root !== target.root || target.unavailable) {
+      switchProject(resumeProject(tab, projects))
+      return
+    }
     activate(tab.id)
     collapse(false)
     show('terminal')
     setError('')
-    if (tab.root !== target.root) void open(tab, 'terminal')
+  }
+  function requestClose(tab: Session) {
+    if (busy) return
+    if (tab.exit) void closeTab(tab)
+    else end(tab.id)
   }
   async function closeTab(tab: Session) {
-    if (!tab.exit && ending !== tab.id) {
-      end(tab.id)
-      return
-    }
+    if (busy) return
+    const sequence = ticket.current
+    working('close')
+    setError('')
+    end(undefined)
     try {
       if (!tab.exit) await invoke('terminal_close', { id: tab.id })
       running.delete(tab.id)
-      end(undefined)
-      const rest = sessions.filter((s) => s.id !== tab.id)
+      notify(name(tab.root) + ' · 会话已关闭', 'success', 'session-' + tab.id)
+      if (lastTab.current.get(tab.source) === tab.id) lastTab.current.delete(tab.source)
       setSessions((prev) => prev.filter((s) => s.id !== tab.id))
-      if (rest.length) select(rest.at(-1)!)
+      if (sequence !== ticket.current || visible?.id !== tab.id) {
+        activate((id) => (id === tab.id ? undefined : id))
+        return
+      }
+      const next = neighbourAfterClose(tabs, visible.id, tab.id)
+      if (next) select(next)
       else {
         activate(undefined)
         show('node')
       }
     } catch (e) {
       setError(String(e))
+    } finally {
+      working(undefined)
     }
   }
   const closePanel = () => {
+    end(undefined)
     if (sessions.length) collapse(!collapsed)
     else dismiss()
   }
@@ -140,11 +239,58 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
     <section
       className={'project-dock' + (collapsed ? ' compact' : '')}
       aria-label="项目终端"
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Escape' && pending) end(undefined)
+      }}
     >
+      {!collapsed && <ResizeHandle pane="dock" />}
       <div className="dock-header">
         <TerminalSquare size={16} />
-        <strong title={target.root}>{name(target.root)}</strong>
+        <select
+          className="dock-project"
+          aria-label="项目工具所属项目"
+          title={target.source + ' · ' + (group?.running ?? 0) + ' 个运行中'}
+          value={group ? target.source : ''}
+          disabled={busy || !groups.length}
+          onChange={(e) => {
+            const next = groups.find((g) => g.project.source === e.target.value)
+            if (next && (!next.project.unavailable || next.tabs.length))
+              switchProject({ ...next.project, action: pane, resume: true })
+          }}
+        >
+          {!group && (
+            <option value="" disabled>
+              选择项目
+            </option>
+          )}
+          {groups.map(({ project, label, running, tabs }) => (
+            <option
+              key={project.source}
+              value={project.source}
+              disabled={project.unavailable && !tabs.length}
+            >
+              {running} 运行中 · {label}
+              {project.unavailable ? '（不可用）' : ''}
+            </option>
+          ))}
+        </select>
+        <div className="segments dock-scope" role="group" aria-label="终端会话范围">
+          {sessionScopes.map(({ all, label, title }) => (
+            <button
+              key={label}
+              aria-pressed={allSessions === all}
+              title={title}
+              disabled={busy}
+              onClick={() => {
+                end(undefined)
+                setAllSessions(all)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {source && (
           <>
             <label>
@@ -172,7 +318,7 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
             </button>
             <button
               aria-pressed={!collapsed && pane === 'scripts'}
-              disabled={busy}
+              disabled={busy || target.unavailable}
               onClick={() => void open(target, 'scripts')}
             >
               npm 脚本
@@ -181,24 +327,32 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
               className="icon"
               title="刷新版本与脚本"
               disabled={busy}
-              onClick={() => void open(target, pane)}
+              onClick={() => {
+                if (target.unavailable && current) select(current)
+                else void open(target, pane)
+              }}
             >
               <RefreshCw size={14} />
             </button>
           </>
         )}
         <span className="grow" />
-        {busy && <small role="status">启动中…</small>}
-        {visible && !collapsed && !busy && (
-          <>
-            {ending === visible.id && !visible.exit ? (
-              <>
-                <button onClick={() => end(undefined)}>取消</button>
-                <button className="stop-job" onClick={() => closeTab(visible)}>
-                  结束并关闭
-                </button>
-              </>
-            ) : (
+        {busy && <small role="status">{activity === 'close' ? '关闭中…' : '启动中…'}</small>}
+        {!collapsed &&
+          !busy &&
+          (pending ? (
+            <>
+              <button onClick={() => end(undefined)}>取消</button>
+              <button
+                className="stop-job"
+                title={pending.root + ' · ' + (pending.script || 'zsh') + ' #' + pending.id}
+                onClick={() => closeTab(pending)}
+              >
+                结束并关闭 #{pending.id}
+              </button>
+            </>
+          ) : (
+            visible && (
               <>
                 {!visible.exit && (
                   <button
@@ -213,12 +367,11 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
                     中断
                   </button>
                 )}
-                <button onClick={() => closeTab(visible)}>关闭会话</button>
+                <button onClick={() => requestClose(visible)}>关闭会话</button>
               </>
-            )}
-          </>
-        )}
-        {!!sessions.length && <small>{sessions.length} 个会话</small>}
+            )
+          ))}
+        {!!tabs.length && <small>{tabs.length} 个会话</small>}
         <button
           className="icon"
           disabled={busy}
@@ -242,25 +395,39 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
       {!collapsed && missing && (
         <div className="tool-error">nvm 中未安装 {node}，请选择其他版本或安装后刷新。</div>
       )}
-      {!collapsed && sessions.length > 0 && (
-        <div className="session-tabs">
-          {sessions.map((s) => (
-            <button
-              key={s.id}
-              title={s.root + ' · ' + (s.script || 'zsh') + ' · ' + (s.node || '系统环境')}
-              disabled={busy}
-              aria-pressed={visible?.id === s.id}
-              onClick={() => select(s)}
-            >
-              <span>
-                {name(s.root)} · {s.script || 'zsh'} #{s.id}
-              </span>
-              <small>
-                {s.node}
-                {s.exit && ' · ' + s.exit}
-              </small>
-            </button>
-          ))}
+      {!collapsed && tabs.length > 0 && (
+        <div className="session-tabs" ref={tabStrip}>
+          {tabs.map((s) => {
+            const projectLabel = allSessions
+              ? groups.find((g) => g.project.source === s.source)?.label
+              : undefined
+            const label = (projectLabel ?? name(s.root)) + ' · ' + (s.script || 'zsh') + ' #' + s.id
+            return (
+              <div key={s.id} className={'session-tab' + (pending?.id === s.id ? ' pending-close' : '')}>
+                <button
+                  title={s.source + ' · ' + (s.script || 'zsh') + ' · ' + (s.node || '系统环境')}
+                  disabled={busy}
+                  aria-pressed={visible?.id === s.id}
+                  onClick={() => select(s)}
+                >
+                  <span>{label}</span>
+                  <small>
+                    {s.node}
+                    {s.exit && ' · ' + s.exit}
+                  </small>
+                </button>
+                <button
+                  className="close-tab"
+                  title={'关闭 ' + label}
+                  aria-label={'关闭 ' + label}
+                  disabled={busy}
+                  onClick={() => requestClose(s)}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )
+          })}
         </div>
       )}
       <div className="dock-work" hidden={collapsed}>
@@ -271,7 +438,14 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
               id={s.id}
               active={!collapsed && visible?.id === s.id}
               onExit={(exit) => {
-                running.delete(s.id)
+                if (running.delete(s.id) && exit !== '连接中断') {
+                  const subject = name(s.root) + ' · ' + (s.script ? 'npm ' + s.script : '终端')
+                  notify(
+                    subject + ' · ' + exit,
+                    exit === '已退出 · 0' ? 'success' : exit === '已终止' ? 'warning' : 'error',
+                    'session-' + s.id,
+                  )
+                }
                 setSessions((prev) => prev.map((t) => (t.id === s.id ? { ...t, exit } : t)))
               }}
               onError={(reason) => setError(name(s.root) + ' · ' + reason)}
@@ -302,7 +476,7 @@ export function ProjectDock({ request, sources, setNode, running, saved, dismiss
                       ? '新会话使用 Node ' + node
                       : '未发现 nvm 安装的 Node，可使用普通终端'}
               </b>
-              <span>版本取自 nvm，仅对当前项目新开的终端和脚本生效。已运行的会话保持原版本。</span>
+              <span>当前项目的 Git 操作、新终端和脚本共用所选版本。已运行的会话保持原版本。</span>
               <small title={target.root}>{target.root}</small>
             </div>
           ))}

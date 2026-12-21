@@ -19,17 +19,26 @@ export default function TerminalView({ id, active, onExit, onError }: Props) {
   const finish = useEffectEvent(onExit)
   useEffect(() => {
     const box = host.current!
+    const style = getComputedStyle(box)
+    const token = (name: string) => style.getPropertyValue(name).trim()
     const term = new Terminal({
       fontFamily: 'Menlo, monospace',
       fontSize: 13,
       lineHeight: 1.13,
       scrollback: 2500,
+      minimumContrastRatio: 4.5,
       theme: {
-        background: '#152235',
-        foreground: '#e5edf7',
-        cursor: '#94bdff',
-        brightBlack: '#a6b6cb',
-        selectionBackground: '#405578',
+        background: style.backgroundColor,
+        foreground: style.color,
+        cursor: token('--blue'),
+        cursorAccent: style.backgroundColor,
+        brightBlack: token('--muted'),
+        blue: token('--blue'),
+        selectionBackground: '#c9dfff',
+        selectionForeground: style.color,
+        scrollbarSliderBackground: token('--scroll-thumb'),
+        scrollbarSliderHoverBackground: token('--scroll-hover'),
+        scrollbarSliderActiveBackground: token('--scroll-active'),
       },
     })
     const fit = new FitAddon()

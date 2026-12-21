@@ -1,0 +1,83 @@
+.diff-area {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.diff-area > .diff {
+  min-width: 0;
+}
+.change-rail {
+  position: relative;
+  width: 13px;
+  flex: none;
+  overflow: hidden;
+  background: var(--pale);
+  border-left: 1px solid var(--line);
+}
+.change-rail button {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  min-height: 5px;
+  border-radius: 2px;
+  border-inline: 2px solid transparent;
+  background-clip: padding-box;
+}
+.change-rail .add {
+  --mark: #16845a;
+}
+.change-rail .edit {
+  --mark: #3976d5;
+}
+.change-rail .remove {
+  --mark: #d54450;
+}
+.change-rail button,
+.change-rail button:hover:not(:disabled) {
+  background-color: var(--mark);
+}
+.change-rail button:is(:hover, :focus-visible) {
+  background-clip: border-box;
+  filter: brightness(0.8);
+  z-index: 1;
+}
+.legends > span {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.legends .version-label,
+.legends b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.legends .version-label {
+  flex: 0 1 auto;
+}
+.legends b {
+  font-weight: 500;
+  color: #284e85;
+  flex: 0 1 auto;
+}
+.legends small {
+  font-size: 11px;
+  color: #815314;
+}
+.line-history {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  max-width: 360px;
+  max-height: 104px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: 7px;
+  background: #23354e;
+  color: white;
+  box-shadow: 0 3px 12px #19273824;
+  padding: 7px 10px;
+}

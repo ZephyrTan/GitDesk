@@ -1,3 +1,4 @@
+import { present } from './ToastHost'
 import { useLayoutEffect, useRef, type MouseEvent, type KeyboardEvent } from 'react'
 import {
   GitCommitHorizontal,
@@ -55,7 +56,7 @@ export function RepoMenu({
   const box = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const menu = box.current!
-    menu.showModal()
+    const dismissDialog = present(menu)
     menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px'
     menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px'
     window.addEventListener('blur', close)
@@ -63,7 +64,7 @@ export function RepoMenu({
     return () => {
       window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
-      menu.close()
+      dismissDialog()
       anchor.focus({ preventScroll: true })
     }
   }, [target])

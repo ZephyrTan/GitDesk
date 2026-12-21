@@ -1,0 +1,221 @@
+.project-status {
+  display: flex;
+  align-items: center;
+  gap: 5px 12px;
+  flex-wrap: wrap;
+  margin: 1px 6px 7px 29px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.project-status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.project-status .dirty {
+  color: #385577;
+}
+.project-status .ahead,
+.git-file .pick-blocks.partial {
+  color: #174eb6;
+  font-weight: 600;
+}
+.project-status .behind {
+  color: #975104;
+  font-weight: 600;
+}
+.project-status .aligned {
+  color: #187253;
+}
+.git-heading .review-trigger,
+.git-file .pick-blocks {
+  gap: 5px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+.git-heading .review-trigger {
+  background: #e9f0ff;
+  color: #184bb0;
+  font-weight: 600;
+  padding: 6px 10px;
+}
+.git-file .pick-blocks {
+  color: #355786;
+  min-width: 78px;
+  justify-content: center;
+}
+.git-file .pick-blocks.partial,
+.git-heading .review-trigger:hover:not(:disabled),
+.git-file .pick-blocks:hover:not(:disabled) {
+  background: #dfebff;
+}
+.block-picker header strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.block-summary,
+.patch-block label,
+.report-heading,
+.finding > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.block-summary {
+  background: var(--pale);
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.block-summary b,
+.block-summary button,
+.review-report summary {
+  color: #174dae;
+}
+.patch-block {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  margin: 4px 0 12px;
+}
+.patch-block.included {
+  border-color: #8eb3fa;
+}
+.patch-block label {
+  padding: 7px 12px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+.patch-block.included label {
+  color: #1448b4;
+  background: #edf4ff;
+}
+.patch-block input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--blue);
+}
+.patch-block small,
+.report-heading > span,
+.finding small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.snippet {
+  display: flex;
+  gap: 12px;
+  padding: 6px 12px;
+  font:
+    12px/1.6 Menlo,
+    monospace;
+}
+.snippet pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font: inherit;
+  tab-size: 4;
+}
+.snippet.plus {
+  background: #e4f8ee;
+  color: #12513c;
+}
+.snippet.minus {
+  background: #ffedf0;
+  color: #852135;
+}
+.report-heading {
+  justify-content: space-between;
+}
+.review-report {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.report-heading strong {
+  font-size: 15px;
+}
+.report-heading + p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.finding {
+  border-top: 1px solid var(--line);
+  padding: 16px 0 8px;
+}
+.finding .ai-diff {
+  margin: 9px 0;
+  padding: 7px 12px;
+  white-space: pre-wrap;
+}
+.finding b {
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  padding: 2px 7px;
+  background: #e7efff;
+  color: #174daf;
+}
+.finding .high {
+  background: #fce6eb;
+  color: #a72036;
+}
+.finding .medium {
+  background: #fff0d4;
+  color: #874400;
+}
+.finding small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.finding p {
+  margin: 7px 0;
+}
+.review-report details {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.review-report summary {
+  cursor: pointer;
+}
+.block-picker .patch-block {
+  padding: 0;
+}
+.commit-body .git-file button.pick-blocks:not(.partial) {
+  color: #465c79;
+}
+.commit-body .git-file button.pick-blocks,
+.git-file .whole-file {
+  width: 84px;
+  flex: none;
+  text-align: center;
+  font-size: 12px;
+}
+.git-file .whole-file {
+  color: var(--muted);
+}
+.commit-body .git-file button:last-child {
+  min-width: 75px;
+  justify-content: flex-end;
+}
+.commit-body .git-file > small {
+  white-space: nowrap;
+}
+.commit-body .git-file {
+  gap: 6px;
+}
+@media (max-width: 1020px) {
+  .commit-body .git-file {
+    gap: 3px;
+  }
+}

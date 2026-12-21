@@ -6,8 +6,8 @@ const original = document.querySelector("figcaption a");
 const examples = {
   review: [screenshot.alt, caption.textContent],
   again: ["只对照上次审阅后的免运费门槛变动", "AI 把免运费门槛从 199 改到 209，只需复审这一处。"],
-  branch: ["分支选择窗口和当前项目", "在项目名下切换分支，右侧的对比基准可单独设置。"],
-  commit: ["提交窗口按目录选中三个文件，并填写提交说明", "同一目录勾选 3 个文件，预览后再决定是否推送。"]
+  branch: ["分支下拉框列出本地和远端分支", "输入分支名筛选。分支只在远端时，确认后创建同名本地跟踪分支。"],
+  commit: ["勾选订单目录下两个文件，保留未选的暂存文件", "只勾选 orders 目录的 2 个文件，已暂存的 OrderSummary.vue 留到下次提交。"]
 };
 
 choices.hidden = false;
@@ -18,7 +18,7 @@ for (const button of choices.querySelectorAll("button")) {
     const view = button.dataset.view;
     const [alt, description] = examples[view];
     const image = new Image();
-    image.src = "assets/" + view + ".png";
+    image.src = "assets/" + view + ".png" + new URL(screenshot.src).search;
     frame.setAttribute("aria-busy", "true");
     try {
       await image.decode();

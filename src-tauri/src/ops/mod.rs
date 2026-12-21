@@ -1,17 +1,23 @@
 pub mod ai;
+pub mod attribution;
 mod branch;
 mod command;
 mod commit;
 mod conflict;
+pub mod editor;
 pub mod feedback;
 mod gitlab;
+pub use gitlab::open_mr;
+pub mod hunks;
+mod launch;
 pub mod provider;
 mod remote;
 pub mod terminal;
 use conflict::{Conflict, Resolution};
 #[cfg(test)]
 mod tests;
-use crate::repo::{hash, verify_oid, Change, Result};
+use crate::repo::{hash, verify_oid, Result};
+pub use command::Failure;
 use command::Repository;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,6 +35,7 @@ pub struct Access {
 struct Source {
     root: String,
     base: String,
+    node: Option<String>,
 }
 #[derive(Deserialize)]
 struct Note {
@@ -42,15 +49,17 @@ impl Access {
     pub fn load(data: &str) -> Result<Self> {
         serde_json::from_str(data).map_err(|_| "请先添加本地仓库，并确认审阅记录已经保存。".into())
     }
-    fn base(&self, root: &str) -> Result<&str> {
+    fn source(&self, root: &str) -> Result<&Source> {
         self.sources
             .iter()
             .find(|s| {
                 s.root == root
                     || crate::repo::root(&s.root).is_ok_and(|p| p == std::path::Path::new(root))
             })
-            .map(|s| s.base.as_str())
             .ok_or_else(|| "只能操作已添加的本地仓库。".into())
+    }
+    fn base(&self, root: &str) -> Result<&str> {
+        Ok(&self.source(root)?.base)
     }
     fn open(&self, path: &str) -> Result<Repository> {
         self.base(path)?;
@@ -67,6 +76,8 @@ pub struct Pick {
     path: String,
     version: String,
     stage_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocks: Option<hunks::Selection>,
 }
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -80,6 +91,9 @@ pub enum Action {
     Commit {
         files: Vec<Pick>,
         message: String,
+    },
+    Review {
+        files: Vec<Pick>,
     },
     Suggest {
         source: String,
@@ -122,6 +136,7 @@ pub struct Request {
 pub struct Revision {
     pub id: String,
     pub date: String,
+    pub author: String,
     pub subject: String,
 }
 #[derive(Serialize)]
@@ -158,7 +173,7 @@ pub struct Preview {
     #[serde(skip)]
     binding: String,
     #[serde(skip)]
-    selected: Vec<Change>,
+    selected: Vec<commit::Selected>,
 }
 fn refs(r: &Repository) -> Result<Vec<String>> {
     Ok(r.run(&[
@@ -182,27 +197,46 @@ fn resolve(r: &Repository, source: &str) -> Result<String> {
     }
     Ok(id)
 }
-fn history(r: &Repository, range: &str) -> Result<Vec<Revision>> {
-    let args = [
+fn log_entries(r: &Repository, range: &str, path: Option<&str>) -> Result<Vec<Revision>> {
+    // NUL separates columns even when a name or subject contains a tab.
+    let mut args = vec![
         "log",
         "--no-decorate",
         "--no-show-signature",
-        "--max-count=40",
-        "--format=%H%x09%as%x09%s",
+        "--no-notes",
+        "--no-ext-diff",
+        if path.is_some() {
+            "--max-count=1"
+        } else {
+            "--max-count=40"
+        },
+        "--format=%H%x00%as%x00%an%x00%s",
         range,
         "--",
     ];
+    if let Some(file) = path {
+        args.push(file);
+    }
     let output = r.run(&args)?;
     Ok(output
         .lines()
         .filter_map(|line| {
-            let mut cols = line.splitn(3, '\t');
+            let mut cols = line.splitn(4, '\0');
             let id = cols.next()?.to_string();
             let date = cols.next()?.to_string();
+            let author = cols.next()?.chars().take(128).collect();
             let subject = cols.next()?.chars().take(255).collect();
-            Some(Revision { id, date, subject })
+            Some(Revision {
+                id,
+                date,
+                author,
+                subject,
+            })
         })
         .collect())
+}
+fn history(r: &Repository, range: &str) -> Result<Vec<Revision>> {
+    log_entries(r, range, None)
 }
 pub fn info(access: &Access, path: &str, source: &str) -> Result<Info> {
     let r = access.open(path)?;
@@ -393,7 +427,7 @@ fn plan(r: &Repository, access: &Access, q: &Request, api: &impl gitlab::Api) ->
                 );
             }
         }
-        Action::Suggest { .. } => return Err(STALE.into()),
+        Action::Review { .. } | Action::Suggest { .. } => return Err(STALE.into()),
         Action::Push { remote: n } => remote::plan_push(r, n, &mut p, false)?,
         Action::Fetch { remote: n } => remote::plan_fetch(r, n, &mut p)?,
         Action::Merge { source } => integrate(r, &mut p, source, false)?,
@@ -472,7 +506,12 @@ pub struct Receipt {
     message: String,
     push_error: Option<String>,
 }
-pub fn execute(access: &Access, q: &Request, token: &str, confirmation: &str) -> Result<Receipt> {
+pub fn execute(
+    access: &Access,
+    q: &Request,
+    token: &str,
+    confirmation: &str,
+) -> std::result::Result<Receipt, Failure> {
     execute_with(access, q, token, confirmation, &gitlab::Session::default())
 }
 fn execute_with(
@@ -481,11 +520,11 @@ fn execute_with(
     token: &str,
     confirmation: &str,
     api: &impl gitlab::Api,
-) -> Result<Receipt> {
-    let r = access.open(&q.path)?;
+) -> std::result::Result<Receipt, Failure> {
+    let mut r = access.open(&q.path)?;
     let mut p = plan(&r, access, q, api)?;
     if !p.blocked.is_empty() {
-        return Err(p.blocked);
+        return Err(p.blocked.into());
     }
     if token != p.token {
         return Err(STALE.into());
@@ -500,6 +539,11 @@ fn execute_with(
     }
     if r.branch()? != p.branch || r.head()? != p.head {
         return Err(STALE.into());
+    }
+    // Resolve once per confirmed operation. Both halves of commit-and-push
+    // share the same runtime even if the commit changes package.json.
+    if !matches!(q.action, Action::MergeRequest(_) | Action::Fetch { .. }) {
+        r.node = terminal::git_node(&r.dir, access.source(&q.path)?.node.as_deref())?;
     }
     let mut push_error = None;
     let result: Result<String> = match &q.action {
@@ -526,11 +570,11 @@ fn execute_with(
             }
             Ok(text)
         }
-        Action::Suggest { .. } => Err(STALE.into()),
+        Action::Review { .. } | Action::Suggest { .. } => Err(STALE.into()),
         Action::Push { remote: n } => remote::execute(&r, n, true, &p),
         Action::Fetch { remote: n } => remote::execute(&r, n, false, &p),
         Action::Switch { .. } | Action::Create { .. } => branch::execute(&r, &p, &q.action),
-        Action::Resolve { source, files, .. } => conflict::apply(&r, &p, source, files),
+        Action::Resolve { source, files, .. } => Ok(conflict::apply(&r, &p, source, files)?),
         Action::Merge { .. } | Action::CherryPick { .. } => {
             let pick = matches!(q.action, Action::CherryPick { .. });
             let result = if pick {
@@ -561,7 +605,7 @@ fn execute_with(
                 ])
             };
             if let Err(e) = result {
-                return Err(format!("{e} 可能已进入冲突或待提交状态，请刷新核对。"));
+                return Err(format!("{e} 可能已进入冲突或待提交状态，请刷新核对。").into());
             }
             let actual = r.head()?;
             if actual == p.head

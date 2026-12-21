@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { runtime, scriptSteps, findScripts } from '../src/projectTools.ts'
+import {
+  runtime,
+  scriptSteps,
+  findScripts,
+  neighbourAfterClose,
+  projectGroups,
+  resumeProject,
+  resumeTab,
+} from '../src/projectTools.ts'
 
 const tools = {
   versions: ['v22.23.4', 'v20.20.2'],
@@ -31,4 +39,73 @@ test('script search includes far results, handles case and returns no phantom en
   assert.deepEqual(findScripts(keys, ' UNIT-1999 '), ['spec:unit-1999'])
   assert.equal(findScripts(keys, '').length, 2000)
   assert.deepEqual(findScripts(keys, 'nothing'), [])
+})
+
+test('closing a terminal only picks a neighbour when the visible tab closes', () => {
+  const tabs = [1, 2, 3].map((id) => ({ id, root: '/example/' + id, source: '/example/' + id }))
+  assert.equal(neighbourAfterClose(tabs, 2, 1), undefined)
+  assert.equal(neighbourAfterClose(tabs, undefined, 2), undefined)
+  assert.equal(neighbourAfterClose(tabs, 2, 2), tabs[2])
+  assert.equal(neighbourAfterClose(tabs, 3, 3), tabs[1])
+  assert.equal(neighbourAfterClose(tabs.slice(0, 1), 1, 1), undefined)
+  assert.equal(neighbourAfterClose(tabs, 4, 4), undefined)
+})
+
+test('project choices follow pinned order, distinguish names and exclude exited tabs from counts', () => {
+  const a = { root: '/one/web', source: '/alias/web' }
+  const b = { root: '/two/web', source: '/two/web' }
+  const c = { root: '/one/api', source: '/one/api' }
+  const tabs = [
+    { ...a, id: 1 },
+    { ...b, id: 2, script: 'start' },
+    { ...b, id: 3, exit: '已退出' },
+    { ...a, id: 4 },
+  ]
+  const groups = projectGroups([b, c, a], tabs)
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    ['/two/web', 'api', '/alias/web'],
+  )
+  assert.deepEqual(
+    groups.map((g) => g.running),
+    [1, 0, 2],
+  )
+  assert.deepEqual(
+    groups[0].tabs.map((t) => t.id),
+    [2, 3],
+  )
+  assert.equal(neighbourAfterClose(groups[2].tabs, 1, 1)?.id, 4)
+  assert.equal(neighbourAfterClose(groups[0].tabs.slice(0, 1), 2, 2), undefined)
+})
+
+test('switching projects restores the project tab without starting a process', () => {
+  const p = { source: '/work/a', root: '/work/a' }
+  const tabs = [
+    { ...p, id: 1 },
+    { ...p, id: 2 },
+    { ...p, id: 3, exit: 'done' },
+  ]
+  assert.equal(resumeTab(tabs, 1)?.id, 1)
+  assert.equal(resumeTab(tabs, 9)?.id, 2)
+  assert.equal(resumeTab(tabs.slice(2), undefined)?.id, 3)
+  assert.equal(resumeTab([], 1), undefined)
+})
+
+test('all sessions prefer the same configured project, then the nearest other tab', () => {
+  const a = { source: '/alias/web', root: '/one/web' }
+  const b = { source: '/one/web', root: '/one/web' }
+  const tabs = [
+    { ...a, id: 1 },
+    { ...b, id: 2 },
+    { ...a, id: 3 },
+    { ...b, id: 4 },
+  ]
+  assert.equal(neighbourAfterClose(tabs, 1, 1), tabs[2])
+  assert.equal(neighbourAfterClose(tabs, 3, 3), tabs[0])
+  assert.equal(neighbourAfterClose(tabs, 1, 2), undefined)
+  assert.equal(neighbourAfterClose(tabs.slice(0, 2), 1, 1), tabs[1])
+  assert.deepEqual(resumeProject(tabs[1], [a, b]), { ...b, action: 'terminal', resume: true })
+  assert.deepEqual(resumeProject(tabs[0], [b]), { ...a, unavailable: true, action: 'terminal', resume: true })
+  assert.equal(resumeProject(tabs[0], [{ ...a, root: '/other/web' }]).unavailable, true)
+  assert.equal(resumeProject(tabs[0], [{ ...a, unavailable: true }]).unavailable, true)
 })

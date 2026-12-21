@@ -1,6 +1,7 @@
 .git-entry {
   margin-left: auto;
-  background: #e4edff;
+  background: var(--selected);
+  border-radius: 9px;
   color: #164bbb;
   font-size: 13px;
   letter-spacing: 0;
@@ -12,6 +13,11 @@
   background: #d3e3ff;
 }
 .git-panel {
+  border-radius: 18px;
+  border-color: #e0e6ef;
+  box-shadow:
+    0 24px 78px #14274333,
+    0 4px 14px #14274312;
   width: min(850px, 94vw);
   height: min(600px, 91vh);
   max-height: calc(100vh - 36px);
@@ -63,6 +69,7 @@
     monospace;
 }
 .git-panel footer {
+  background: #fafbfe;
   gap: 10px;
   min-height: 65px;
 }
@@ -81,6 +88,8 @@
   flex: none;
 }
 .git-tabs button {
+  position: relative;
+  border-radius: 9px;
   padding: 11px 13px;
   gap: 11px;
   justify-content: flex-start;
@@ -88,8 +97,8 @@
   color: #41526a;
 }
 .git-tabs button[aria-pressed='true'] {
-  background: #dfebff;
-  color: #124ab2;
+  background: var(--selected);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .git-tabs small {
@@ -362,9 +371,9 @@
   }
 }
 .git-panel::backdrop {
-  background: #18253a63;
-  backdrop-filter: blur(1.6px);
-  -webkit-backdrop-filter: blur(1.6px);
+  background: #16284545;
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
 }
 .git-return {
   display: flex;
@@ -430,6 +439,43 @@
   color: var(--muted);
 }
 
+.mr-destination {
+  border-radius: 10px;
+  background: #eef5ff;
+  text-align: center;
+  padding: 14px;
+}
+.mr-destination .git-flow {
+  padding: 0 0 7px;
+  background: transparent;
+}
+.mr-destination .git-flow span {
+  font-size: 14px;
+}
+.mr-form .branch-combo > svg {
+  color: #243c5b;
+  stroke-width: 2.4;
+  width: 16px;
+  height: 16px;
+}
+.mr-form .branch-combo > select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+}
+.mr-form .git-heading svg {
+  color: var(--blue);
+}
+.mr-form .git-field :is(input, select, textarea) {
+  border-radius: 9px;
+}
+.mr-form .git-field :is(input, select, textarea):focus {
+  outline: 0;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px #215edb14;
+}
 .mr-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -449,6 +495,13 @@
   -webkit-user-select: text;
   min-width: 0;
 }
+.mr-actions {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
 .mr-message button {
   font-size: 12px;
   padding: 4px 7px;
@@ -464,9 +517,6 @@
 .repoName.menu-active {
   color: #1146af;
   box-shadow: inset 0 0 0 2px #98b8ef;
-}
-.git-tabs button.git-mr-tab[aria-pressed='true'] {
-  box-shadow: inset 3px 0 #215edb;
 }
 .repo-menu .repo-caption:first-child {
   white-space: normal;
@@ -485,4 +535,83 @@
   border-radius: 7px;
   padding: 0 7px;
   text-overflow: ellipsis;
+}
+
+.git-failure {
+  display: block;
+  max-height: 52%;
+  overflow: auto;
+  flex: none;
+}
+.failure-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.failure-summary > svg,
+.failure-summary button {
+  flex: none;
+}
+.failure-summary > span {
+  min-width: 0;
+  flex: 1;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.git-failure .outline {
+  height: 29px;
+  padding: 0 9px;
+  color: #80410b;
+  font-size: 12px;
+  border-color: #e5ca9c;
+  background: #fffcf7;
+}
+.git-failure .failure-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 0;
+  margin: 1px 0 2px 24px;
+}
+.failure-toggle:hover {
+  text-decoration: underline;
+}
+.failure-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0 25px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.failure-list li {
+  line-height: 1.6;
+  color: #69370e;
+}
+.failure-list strong {
+  font-family: Menlo, monospace;
+  margin-right: 12px;
+}
+.failure-list:not(.expanded) li {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.failure-list.expanded {
+  max-height: 132px;
+  overflow: auto;
+  padding-right: 8px;
+}
+.failure-list.expanded li + li {
+  border-top: 1px solid #efd6af;
+  padding-top: 5px;
+  margin-top: 5px;
+}
+.failure-list.expanded strong {
+  display: block;
 }

@@ -1,4 +1,5 @@
 export type FileChange = {
+  head?: string
   old?: string
   path: string
   kind: string
@@ -15,6 +16,9 @@ export type FileChange = {
   digest: string
 }
 export type Review = {
+  sync?: { remote: string; counts: [number, number] | null } | null
+  headCommit?: string
+  originCommit?: string
   root: string
   branch: string
   base: string
@@ -52,7 +56,9 @@ export type Note = {
   id: string
 }
 export type CommitAi = { enabled: boolean; endpoint: string; model: string }
+export type Editor = 'vscode' | 'webstorm'
 export type Memory = {
+  editor?: Editor
   sources: Source[]
   pinned?: string[]
   marks: Record<string, string>

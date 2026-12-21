@@ -1,3 +1,5 @@
+import { notify } from './toast'
+import { present } from './ToastHost'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
@@ -54,8 +56,8 @@ function FeedbackDialog({ context, sample, editor, close }: DialogProps) {
   const text = data ? feedbackText(data, sample) : ''
   useEffect(() => {
     const dialog = box.current!
-    dialog.showModal()
-    return () => dialog.close()
+    const dismissDialog = present(dialog)
+    return dismissDialog
   }, [])
   useEffect(() => {
     let active = true
@@ -75,7 +77,10 @@ function FeedbackDialog({ context, sample, editor, close }: DialogProps) {
         if (active) setData(result)
       })
       .catch((e) => {
-        if (active) setError(String(e))
+        if (active) {
+          setError(String(e))
+          notify('生成冲突反馈失败，请查看提示', 'error')
+        }
       })
     return () => {
       active = false
@@ -94,7 +99,7 @@ function FeedbackDialog({ context, sample, editor, close }: DialogProps) {
     setError('')
     setCopied(false)
     try {
-      await copyFeedback(text)
+      await copyFeedback(text, '冲突反馈已复制，可以粘贴给 AI')
       setCopied(true)
     } catch {
       setError('复制失败，请手动选中预览文字，按 ⌘ C 复制。')

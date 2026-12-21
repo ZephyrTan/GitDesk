@@ -217,7 +217,40 @@ fn link(project: &str, id: u64, mr: &Value, from: &str, to: &str) -> Result<Stri
         return Err(BAD.into());
     }
     let iid = mr["iid"].as_u64().filter(|i| *i > 0).ok_or(BAD)?;
-    Ok(format!("https://{HOST}/{project}/-/merge_requests/{iid}"))
+    Ok(mr_url(project, iid))
+}
+
+fn mr_url(path: &str, iid: u64) -> String {
+    format!("https://{HOST}/{path}/-/merge_requests/{iid}")
+}
+
+fn browser_command(url: &str) -> Result<Command> {
+    const INVALID: &str = "只允许打开 GitLab.com 合并请求链接。";
+    let (base, number) = url.rsplit_once("/-/merge_requests/").ok_or(INVALID)?;
+    let name = project(base).map_err(|_| INVALID)?;
+    let iid = number
+        .parse::<u64>()
+        .ok()
+        .filter(|i| *i > 0)
+        .ok_or(INVALID)?;
+    // project() also accepts SSH remotes and credential prefixes. Only the
+    // exact HTTPS form emitted by link() is safe to pass to the browser.
+    if mr_url(name, iid) != url {
+        return Err(INVALID.into());
+    }
+    let mut cmd = Command::new("/usr/bin/open");
+    cmd.arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(cmd)
+}
+pub fn open_mr(url: &str) -> Result<()> {
+    super::launch::run(
+        browser_command(url)?,
+        "未能打开默认浏览器，请复制链接。",
+        "未收到 macOS 回执，请检查浏览器窗口。",
+    )
 }
 fn validate(r: &Repository, p: &Preview, d: &Draft) -> Result<String> {
     if d.target == p.branch
@@ -273,7 +306,7 @@ fn inspect(api: &impl Api, r: &Repository, p: &mut Preview, d: &Draft, name: &st
         p.target.as_str(),
         "master" | "main" | "pre" | "test" | "develop-all"
     );
-    p.summary = format!("{name} · {} → {}", p.branch, p.target);
+    p.summary = name.into();
     if let Some(existing) = list.iter().find(|v| v["source_project_id"] == id) {
         let url = link(name, id, existing, &p.branch, &d.target)?;
         p.blocked = format!("已有同方向 MR，未重复创建。 {url}");
@@ -299,10 +332,8 @@ fn inspect(api: &impl Api, r: &Repository, p: &mut Preview, d: &Draft, name: &st
     p.commits = history(r, &format!("{}..{}", p.other, p.head))?;
     p.files = paths(r, &base, &p.head)?;
     p.summary = format!(
-        "{name} · {} ({}) → {} ({})",
-        p.branch,
+        "{name} · 源提交 {} · 目标提交 {}",
         &p.head[..10],
-        p.target,
         &p.other[..10]
     );
     p.binding = hash(format!("{name}\n{id}\n{uid}").as_bytes());
@@ -330,6 +361,33 @@ pub(super) fn execute(api: &impl Api, r: &Repository, p: &Preview, d: &Draft) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_canonical_mr_links_reach_default_browser() {
+        let url = mr_url("team/sub-group/demo_app", 42);
+        let cmd = browser_command(&url).unwrap();
+        assert_eq!(cmd.get_program(), "/usr/bin/open");
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new(&url)]
+        );
+        for bad in [
+            url.replace("https:", "http:"),
+            url.replace(HOST, "external.invalid"),
+            url.replace(HOST, &format!("{HOST}@external.invalid")),
+            url.replace(HOST, &format!("oauth2@{HOST}")),
+            url.replace("team", ".."),
+            url.replace("team", "%2e%2e"),
+            url.replace("/-/merge_requests/", "/-/issues/"),
+            url.replace("42", "0"),
+            url.replace("42", "1/merge"),
+            format!("{url}?x=1"),
+            format!("{url}#123"),
+            format!("{url}\n"),
+            "file:///tmp/test".into(),
+        ] {
+            assert!(browser_command(&bad).is_err());
+        }
+    }
     #[test]
     fn strict_remote() {
         for path in [

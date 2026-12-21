@@ -98,14 +98,14 @@ pub(super) fn plan_push(
             "更新"
         };
         format!(
-            "在 {} 提交勾选的 {} 个文件，再推送并{operation} {}。",
+            "在 {} 提交勾选的 {} 个文件，再{operation}远端同名分支 {} 并推送。",
             p.branch,
             p.files.len(),
             p.target
         )
     } else if remote.is_empty() {
         format!(
-            "将在 {n} 新建同名远端分支，指向 {}。下方为当前分支历史。",
+            "确认后将在 {n} 新建同名远端分支并推送到 {}。下方为当前分支历史。",
             &p.head[..10]
         )
     } else {

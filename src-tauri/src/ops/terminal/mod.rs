@@ -40,7 +40,7 @@ fn project(access: &Access, path: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-fn small_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn small_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -63,21 +63,23 @@ fn small_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn package(root: &Path) -> Result<(String, BTreeMap<String, String>)> {
+#[derive(Deserialize)]
+struct Package {
+    #[serde(default)]
+    scripts: BTreeMap<String, String>,
+    #[serde(default)]
+    engines: serde_json::Value,
+}
+fn package(root: &Path) -> Result<(String, Package)> {
     let path = root.join("package.json");
     if !path.exists() {
         return Err("项目根目录没有 package.json，仍可使用终端。".into());
     }
     let data = small_file(&path, 1024 * 1024).map_err(|e| format!("package.json · {e}"))?;
-    #[derive(Deserialize)]
-    struct Package {
-        #[serde(default)]
-        scripts: BTreeMap<String, String>,
-    }
     let package: Package =
         serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
             .map_err(|_| "package.json 或 scripts 格式不正确。")?;
-    Ok((repo::hash(&data), package.scripts))
+    Ok((repo::hash(&data), package))
 }
 
 const CLI: &str = "lib/node_modules/npm/bin/npm-cli.js";
@@ -178,12 +180,73 @@ fn recommend_in(root: &Path, versions: &[String], nvm: &Path) -> Option<String> 
     Some(value)
 }
 
-fn recommend(root: &Path, versions: &[String]) -> Option<String> {
+// Only interpret a single inclusive numeric lower bound. Do not guess
+// npm ranges with exclusions, alternatives, or upper bounds.
+fn numeric_version(value: &str) -> Option<[u32; 3]> {
+    let mut parts = [0; 3];
+    for (i, v) in value.trim().split('.').enumerate() {
+        *parts.get_mut(i)? = v.parse().ok()?;
+    }
+    Some(parts)
+}
+fn recommended(root: &Path, versions: &[String], pkg: Option<&Package>) -> Option<String> {
     if versions.is_empty() {
         return None;
     }
     let dir = nvm_dir()?;
-    recommend_in(root, versions, &dir)
+    let fallback = recommend_in(root, versions, &dir);
+    if root.join(".nvmrc").exists() || root.join(".node-version").exists() {
+        return fallback;
+    }
+    let Some(min) = pkg
+        .and_then(|p| p.engines["node"].as_str())
+        .and_then(|rule| rule.trim().strip_prefix(">="))
+        .and_then(numeric_version)
+    else {
+        return fallback;
+    };
+    let fits = |s: &str| {
+        s.strip_prefix('v')
+            .and_then(numeric_version)
+            .is_some_and(|v| v >= min)
+    };
+    fallback
+        .filter(|v| fits(v) && versions.contains(v))
+        .or_else(|| versions.iter().find(|v| fits(v)).cloned())
+        .or_else(|| Some(label(min)))
+}
+
+fn selected_node<'a>(id: &str, versions: &'a Versions) -> Result<&'a PathBuf> {
+    versions
+        .iter()
+        .find(|(v, _)| label(**v) == id)
+        .map(|(_, p)| p)
+        .ok_or_else(|| {
+            "所选 Node 不可用或项目要求的版本未安装。请在「Node 版本」中重新选择。".into()
+        })
+}
+
+pub(super) fn git_node(root: &Path, preference: Option<&str>) -> Result<Option<PathBuf>> {
+    let preference = preference.filter(|s| !s.is_empty());
+    if preference.is_none()
+        && !["package.json", ".nvmrc", ".node-version"]
+            .iter()
+            .any(|file| root.join(file).exists())
+    {
+        return Ok(None);
+    }
+    let versions = installed();
+    if let Some(id) = preference {
+        return selected_node(id, &versions).cloned().map(Some);
+    }
+    if versions.is_empty() {
+        return Ok(None);
+    }
+    let names: Vec<_> = versions.keys().rev().copied().map(label).collect();
+    let pkg = package(root).ok();
+    recommended(root, &names, pkg.as_ref().map(|(_, p)| p))
+        .map(|id| selected_node(&id, &versions).cloned())
+        .transpose()
 }
 
 // Load nvm only on demand, using the signed bundle's startup script. No
@@ -209,34 +272,23 @@ fn shell_init(cmd: &mut Command, shell_dir: &Path) -> Result<()> {
 pub fn tools(access: &Access, path: &str) -> Result<Tools> {
     let dir = project(access, path)?;
     let versions: Vec<_> = installed().keys().rev().copied().map(label).collect();
+    let pkg = package(&dir);
     let mut info = Tools {
-        recommended: recommend(&dir, &versions),
+        recommended: recommended(&dir, &versions, pkg.as_ref().ok().map(|(_, p)| p)),
         versions,
         ..Tools::default()
     };
-    match package(&dir) {
-        Ok((manifest, scripts)) => {
+    match pkg {
+        Ok((manifest, package)) => {
             info.manifest = manifest;
-            info.scripts = scripts;
+            info.scripts = package.scripts;
         }
         Err(e) => info.notice = e,
     }
     Ok(info)
 }
 
-fn command(access: &Access, q: &Launch, versions: &Versions) -> Result<Command> {
-    let dir = project(access, &q.path)?;
-    let selected = match &q.node {
-        Some(id) => Some(
-            versions
-                .iter()
-                .find(|(v, _)| label(**v) == *id)
-                .map(|(_, p)| p)
-                .ok_or("所选 Node 已不可用，请重新选择版本。")?,
-        ),
-        None if versions.is_empty() && q.script.is_none() => None,
-        None => return Err("请先选择已安装的 Node 版本。".into()),
-    };
+pub(super) fn apply_node(cmd: &mut Command, selected: Option<&Path>) -> Result<()> {
     let mut paths = vec![];
     if let Some(n) = selected {
         paths.push(n.join("bin"));
@@ -252,10 +304,43 @@ fn command(access: &Access, q: &Launch, versions: &Versions) -> Result<Command> 
         ]
         .map(PathBuf::from),
     );
+    // Keep existing absolute paths for Git credential and signing helpers.
+    if cmd.get_program() == "/usr/bin/git" {
+        if let Some(path) = env::var_os("PATH") {
+            for dir in env::split_paths(&path).filter(|p| p.is_absolute()) {
+                if !paths.contains(&dir) {
+                    paths.push(dir);
+                }
+            }
+        }
+    }
+    if let Some(nvm) = nvm_dir() {
+        cmd.env("NVM_DIR", nvm);
+    }
+    if let Some(n) = selected {
+        cmd.env("NVM_BIN", n.join("bin"))
+            .env("NVM_INC", n.join("include/node"));
+    }
+    cmd.env(
+        "PATH",
+        env::join_paths(paths).map_err(|_| "Node 路径无效。")?,
+    )
+    .env_remove("NODE_OPTIONS")
+    .env_remove("NODE_PATH");
+    Ok(())
+}
+
+fn command(access: &Access, q: &Launch, versions: &Versions) -> Result<Command> {
+    let dir = project(access, &q.path)?;
+    let selected = match &q.node {
+        Some(id) => Some(selected_node(id, versions)?),
+        None if versions.is_empty() && q.script.is_none() => None,
+        None => return Err("请先选择已安装的 Node 版本。".into()),
+    };
     let mut cmd = if let Some(key) = &q.script {
         let node = selected.ok_or("缺少 Node 和 npm。")?;
-        let (manifest, scripts) = package(&dir)?;
-        if q.manifest.as_ref() != Some(&manifest) || !scripts.contains_key(key) {
+        let (manifest, pkg) = package(&dir)?;
+        if q.manifest.as_ref() != Some(&manifest) || !pkg.scripts.contains_key(key) {
             return Err("package.json 已变化，请刷新并重新核对命令。".into());
         }
         if key.is_empty() || key.starts_with('-') || key.chars().any(char::is_control) {
@@ -277,25 +362,13 @@ fn command(access: &Access, q: &Launch, versions: &Versions) -> Result<Command> 
         shell.env("PROMPT", "%1~ %# ");
         shell
     };
-    if let Some(nvm) = nvm_dir() {
-        cmd.env("NVM_DIR", nvm);
-    }
-    if let Some(n) = selected {
-        cmd.env("NVM_BIN", n.join("bin"))
-            .env("NVM_INC", n.join("include/node"));
-    }
+    apply_node(&mut cmd, selected.map(PathBuf::as_path))?;
     cmd.current_dir(&dir)
         .env("PWD", &dir)
         .env("SHELL", "/bin/zsh")
-        .env(
-            "PATH",
-            env::join_paths(paths).map_err(|_| "Node 路径无效。")?,
-        )
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
-        .env("LANG", "en_US.UTF-8")
-        .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH");
+        .env("LANG", "en_US.UTF-8");
     Ok(cmd)
 }
 

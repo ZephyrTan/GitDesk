@@ -7,11 +7,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Debug)]
+pub(super) struct Selected {
+    file: Change,
+    partial: Option<String>,
+}
+impl std::ops::Deref for Selected {
+    type Target = Change;
+    fn deref(&self) -> &Change {
+        &self.file
+    }
+}
+
 pub(super) fn selection(
     r: &Repository,
     access: &Access,
     picks: &[Pick],
-) -> Result<(Vec<Change>, Vec<String>)> {
+) -> Result<(Vec<Selected>, Vec<String>)> {
     if picks.is_empty() {
         return Err("请勾选要提交的文件。".into());
     }
@@ -31,6 +43,7 @@ pub(super) fn selection(
         .map(|n| n.path.as_str())
         .collect();
     let mut selected = vec![];
+    let mut bytes = 0usize;
     let mut labels = Vec::with_capacity(picks.len());
     for p in picks {
         repo::safe_path(&p.path)?;
@@ -57,8 +70,18 @@ pub(super) fn selection(
         } else {
             ""
         };
-        labels.push(format!("{source}{state}{note}{local} · {}", f.path));
-        selected.push(f)
+        let (partial, scope) = if let Some(blocks) = &p.blocks {
+            let (content, total) = super::hunks::assemble(r, &f, blocks)?;
+            bytes += content.len();
+            if bytes > 16 * 1024 * 1024 {
+                return Err("部分提交的文件合计超过 16 MiB，请分批操作。".into());
+            }
+            (Some(content), format!(" · {}/{total} 块", blocks.ids.len()))
+        } else {
+            (None, String::new())
+        };
+        labels.push(format!("{source}{scope}{state}{note}{local} · {}", f.path));
+        selected.push(Selected { file: f, partial })
     }
     Ok((selected, labels))
 }
@@ -83,7 +106,7 @@ pub(super) fn prepare_index(
     r: &Repository,
     tmp: &Path,
     head: &str,
-    selected: &[Change],
+    selected: &[Selected],
 ) -> Result<(String, Vec<u8>)> {
     if head.is_empty() {
         r.index(tmp, &["read-tree", "--empty"], None)?;
@@ -99,7 +122,21 @@ pub(super) fn prepare_index(
     };
     let mut expected = BTreeMap::new();
     for f in selected {
-        expected.insert(&f.path, f);
+        let partial_id = if let Some(text) = &f.partial {
+            let id = r.index(
+                tmp,
+                &["hash-object", "-w", "--stdin"],
+                Some(text.as_bytes().to_vec()),
+            )?;
+            line(&mut existing, &f.head_mode, &id, &f.path, len);
+            Some(id)
+        } else {
+            None
+        };
+        expected.insert(&f.path, (f, partial_id));
+        if f.partial.is_some() {
+            continue;
+        }
         if f.staged {
             line(&mut existing, &f.index_mode, &f.index, &f.path, len)
         } else {
@@ -138,7 +175,7 @@ pub(super) fn prepare_index(
     while let Some(meta) = parts.next() {
         let fields: Vec<_> = meta.trim_start_matches(':').split_whitespace().collect();
         let path = parts.next().ok_or(STALE)?;
-        let f = expected.remove(&path.to_string()).ok_or(STALE)?;
+        let (f, partial_id) = expected.remove(&path.to_string()).ok_or(STALE)?;
         if fields.len() != 5 || !matches!(fields[4], "A" | "M" | "D" | "T") {
             return Err(STALE.into());
         }
@@ -147,7 +184,16 @@ pub(super) fn prepare_index(
         } else {
             (fields[1], fields[3])
         };
-        if f.staged {
+        if let Some(partial_id) = partial_id {
+            if m != f.head_mode || id != partial_id {
+                return Err(STALE.into());
+            }
+            // Keep the full original staged blob: Git now sees only the unchosen
+            // part as staged relative to the new HEAD. Leave the worktree alone.
+            if f.staged {
+                continue;
+            }
+        } else if f.staged {
             if m != f.index_mode || id != f.index {
                 return Err(STALE.into());
             }
@@ -172,9 +218,9 @@ pub(super) fn execute(
     r: &Repository,
     branch: &str,
     head: &str,
-    selected: &[Change],
+    selected: &[Selected],
     message: &str,
-) -> Result<String> {
+) -> std::result::Result<String, super::Failure> {
     let index = r.git_dir.join("index");
     let lock = r.git_dir.join("index.lock");
     let handle = OpenOptions::new()
@@ -186,7 +232,8 @@ pub(super) fn execute(
     let mut lock = IndexLock(lock, true);
     drop(handle);
     // Re-read the real index while holding the lock, including non-selected entries.
-    let current = repo::scan(r.dir.to_str().ok_or(STALE)?, "HEAD")?;
+    let paths: HashSet<_> = selected.iter().map(|f| f.path.as_str()).collect();
+    let current = repo::scan_matching(r.dir.to_str().ok_or(STALE)?, "HEAD", |p| paths.contains(p))?;
     let actual: BTreeMap<_, _> = current.files.iter().map(|f| (f.path.as_str(), f)).collect();
     if selected.iter().any(|f| {
         actual.get(f.path.as_str()).is_none_or(|now| {
@@ -221,9 +268,9 @@ pub(super) fn execute(
     if r.branch() != Ok(branch.into()) || r.head()?.as_str() != head {
         return Err(STALE.into());
     }
-    let result = r.index(
-        &tmp,
+    let result = r.commit(
         &["commit", "--quiet", "--cleanup=whitespace", "-F", "-"],
+        Some(&tmp),
         Some(message.as_bytes().to_owned()),
     );
     let actual = r
@@ -238,7 +285,7 @@ pub(super) fn execute(
         || r.run(&["rev-parse", "HEAD^{tree}"])? != tree
         || r.run(&["log", "-1", "--format=%P", "HEAD"])? != head
     {
-        return Err(format!("HEAD 已变为 {}，提交结果与预览不同，可能有项目钩子修改。保留原暂存区，请检查历史，勿重复提交。",&actual[..10]));
+        return Err(format!("HEAD 已变为 {}，提交结果与预览不同，可能有项目钩子修改。保留原暂存区，请检查历史，勿重复提交。",&actual[..10]).into());
     }
     fs::rename(&lock.0, index).map_err(|_| {
         format!(

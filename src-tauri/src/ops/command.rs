@@ -1,4 +1,7 @@
+mod checks;
+mod diagnostic;
 use crate::repo::{command, root, verify_oid, Result};
+pub use checks::Failure;
 use std::{
     io::{Read, Write},
     os::unix::process::CommandExt,
@@ -8,15 +11,17 @@ use std::{
 };
 use wait_timeout::ChildExt;
 
+const STDERR_LIMIT: usize = 64 * 1024;
 const LIMIT: usize = 8 * 1024 * 1024;
 pub(super) struct Repository {
     pub dir: PathBuf,
     pub git_dir: PathBuf,
+    pub node: Option<PathBuf>,
 }
 pub(super) struct Output {
     pub code: i32,
     pub text: String,
-    err: String,
+    err: Failure,
 }
 impl Output {
     pub fn checked(self) -> Result<String> {
@@ -30,33 +35,7 @@ impl Output {
         if self.code == 0 {
             return Ok(self.text);
         }
-        let e = self.err.to_ascii_lowercase();
-        // Never forward hook stderr, remote URLs or credential helper output to the UI.
-        Err(
-            if e.contains("non-fast-forward") || e.contains("fetch first") {
-                "远端已有新提交。请获取远端分支，合并后再推送。"
-            } else if e.contains("identity unknown") || e.contains("email address") {
-                "本机缺少 Git 提交身份，请先配置 user.name 和 user.email。"
-            } else if e.contains("authentication")
-                || e.contains("permission denied")
-                || e.contains("username")
-            {
-                "认证失败，请检查 Git 凭据、SSH 密钥及访问权限。"
-            } else if e.contains("signing failed") || e.contains("failed to sign") {
-                "签名失败，请确认本机签名工具和密钥可用。"
-            } else if e.contains("would be overwritten") || e.contains("already used by worktree") {
-                "存在可能被覆盖的本地文件，或目标分支已在其他工作区打开。"
-            } else if e.contains("lock") {
-                "Git 仓库正忙或分支已变化，请刷新并检查状态。"
-            } else if e.contains("rejected") || e.contains("protected branch") {
-                "远端拒绝写入，请检查受保护分支、提交规则和权限。"
-            } else if e.contains("could not resolve") || e.contains("connect") {
-                "远端连接失败，请检查网络和远端配置。"
-            } else {
-                "Git 未能完成操作，请检查仓库状态、权限和项目钩子。"
-            }
-            .to_string(),
-        )
+        Err(self.err.message)
     }
 }
 fn drain(mut stream: impl Read + Send + 'static, limit: usize) -> std::thread::JoinHandle<Vec<u8>> {
@@ -75,6 +54,7 @@ impl Repository {
         let mut r = Self {
             dir: root(path)?,
             git_dir: PathBuf::new(),
+            node: None,
         };
         r.git_dir = r.run(&["rev-parse", "--absolute-git-dir"])?.into();
         if !r.git_dir.is_absolute()
@@ -89,6 +69,19 @@ impl Repository {
         }
         Ok(r)
     }
+    pub(super) fn commit(
+        &self,
+        args: &[&str],
+        index: Option<&Path>,
+        input: Option<Vec<u8>>,
+    ) -> std::result::Result<(), Failure> {
+        let out = self.call(args, index, input)?;
+        if out.code == 0 {
+            Ok(())
+        } else {
+            Err(out.err)
+        }
+    }
     pub fn run(&self, args: &[&str]) -> Result<String> {
         self.call(args, None, None)?.checked()
     }
@@ -102,6 +95,9 @@ impl Repository {
         input: Option<Vec<u8>>,
     ) -> Result<Output> {
         let mut cmd = command(&self.dir);
+        if let Some(node) = &self.node {
+            super::terminal::apply_node(&mut cmd, Some(node))?;
+        }
         // Normal Git hooks, commit signing, credential helpers and transport rules remain enabled.
         cmd.process_group(0)
             .args([
@@ -126,7 +122,10 @@ impl Repository {
         }
         let mut child = cmd.spawn().map_err(|_| "无法运行系统 Git。")?;
         let stdout = drain(child.stdout.take().ok_or("无法读取 Git 输出")?, LIMIT);
-        let stderr = drain(child.stderr.take().ok_or("无法读取 Git 状态")?, 65536);
+        let stderr = drain(
+            child.stderr.take().ok_or("无法读取 Git 状态")?,
+            STDERR_LIMIT,
+        );
         if let (Some(data), Some(mut pipe)) = (input, child.stdin.take()) {
             std::thread::spawn(move || {
                 let _ = pipe.write_all(&data);
@@ -136,6 +135,7 @@ impl Repository {
             args.first(),
             Some(&"remote")
                 | Some(&"log")
+                | Some(&"blame")
                 | Some(&"rev-parse")
                 | Some(&"status")
                 | Some(&"for-each-ref")
@@ -160,11 +160,27 @@ impl Repository {
         if data.len() > LIMIT {
             return Err("输出超过 8 MiB，请缩小操作范围。".into());
         }
+        let code = status.code().unwrap_or(-1);
+        let stderr = stderr.join().unwrap_or_default();
         Ok(Output {
-            code: status.code().unwrap_or(-1),
+            code,
             text: String::from_utf8(data)
                 .map_err(|_| "存在无法解析的路径或输出，请重新核对仓库。")?,
-            err: String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned(),
+            err: if code == 0 {
+                Failure::default()
+            } else {
+                let message = diagnostic::describe(
+                    args.first().copied(),
+                    code,
+                    &stderr,
+                    self.node.as_deref(),
+                );
+                if args.first() == Some(&"commit") {
+                    checks::parse(message, &self.dir, &stderr)
+                } else {
+                    message.into()
+                }
+            },
         })
     }
     // cat-file --batch adds a delimiter even when a blob lacks its final newline.

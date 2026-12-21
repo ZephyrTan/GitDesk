@@ -1,4 +1,5 @@
 .project-dock {
+  position: relative;
   padding: 0;
   flex: none;
   height: clamp(242px, 36vh, 500px);
@@ -8,7 +9,7 @@
   box-shadow: 0 -2px 8px #22385809;
   min-width: 0;
   font-size: 12px;
-  background: white;
+  background: var(--workspace-bg);
 }
 .project-dock.compact {
   height: auto;
@@ -28,7 +29,6 @@
   background: var(--pale);
   border-bottom: 1px solid var(--line);
 }
-.dock-header strong,
 .session-tabs span,
 .tool-empty small,
 .script-list button span {
@@ -37,10 +37,12 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.dock-header strong {
-  max-width: min(20vw, 245px);
-  min-width: 52px;
-  margin-right: 5px;
+.dock-header .dock-project {
+  flex: 0 1 260px;
+  max-width: min(24vw, 295px);
+  min-width: 115px;
+  font-weight: 600;
+  text-overflow: ellipsis;
 }
 .dock-header label,
 .dock-header small {
@@ -67,14 +69,58 @@
   width: 28px;
   height: 28px;
 }
+.dock-header .dock-scope {
+  flex: none;
+  padding: 2px;
+  background: #e8edf5;
+}
+.dock-header .dock-scope button {
+  padding: 0 8px;
+}
+@media (max-width: 1060px) {
+  .dock-header,
+  .dock-header label {
+    gap: 4px;
+  }
+  .dock-header button:not(.icon) {
+    padding-inline: 5px;
+  }
+}
 .session-tabs {
   overflow-x: auto;
   padding: 2px 9px;
   flex: none;
   border-bottom: 1px solid var(--line);
 }
+.session-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: 7px;
+  padding-right: 2px;
+}
+.session-tab:has([aria-pressed='true']) {
+  background: #e1edff;
+}
+.session-tab.pending-close {
+  box-shadow: inset 0 0 0 1px #c83243;
+}
+.session-tab.pending-close button {
+  color: #aa2331;
+  background: transparent;
+}
 .session-tabs span {
   max-width: 220px;
+}
+.session-tab .close-tab {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--muted);
+}
+.session-tab .close-tab:hover:not(:disabled) {
+  background: #ffebed;
+  color: #aa2331;
 }
 .dock-header button:hover:not(:disabled),
 .session-tabs button:hover,
@@ -109,13 +155,20 @@
 .terminal-host {
   position: absolute;
   inset: 0;
-  background: #152235;
+  background: var(--workspace-bg);
   padding: 8px 10px 4px;
   user-select: text;
   -webkit-user-select: text;
 }
 .terminal-host .xterm {
   height: 100%;
+}
+/* xterm draws a 14px slider and writes its background shorthand at runtime. */
+.terminal-host .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  border-left: 4px solid transparent;
+  border-right: 5px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
 }
 .terminal-host .xterm:focus-within {
   outline: none;
@@ -149,6 +202,7 @@
 }
 .script-nav {
   flex: none;
+  position: relative;
   width: clamp(235px, 24vw, 360px);
   border-right: 1px solid var(--line);
 }

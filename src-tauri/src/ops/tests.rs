@@ -32,6 +32,7 @@ impl Fixture {
                 sources: vec![Source {
                     root: path,
                     base: "HEAD".into(),
+                    node: None,
                 }],
                 ..Default::default()
             },
@@ -91,6 +92,7 @@ impl Fixture {
                     path: f.path,
                     version: f.version,
                     stage_version: f.stage_version,
+                    blocks: None,
                 });
             }
         }
@@ -776,6 +778,15 @@ fn mr_is_same_project_preview_bound_and_creation_only() {
         elapsed[9], elapsed[18]
     );
     assert!(p.protect && p.blocked.is_empty());
+    assert_eq!(p.target, "master");
+    assert_eq!(
+        p.summary,
+        format!(
+            "team/app · 源提交 {} · 目标提交 {}",
+            &q.head[..10],
+            &base[..10]
+        )
+    );
     assert_eq!(p.files, vec!["a", "b"]);
     assert_eq!(p.commits.len(), 2);
     let run = |api: &Local, guard: &str| execute_with(&f.access, &q, &p.token, guard, api);
@@ -783,6 +794,7 @@ fn mr_is_same_project_preview_bound_and_creation_only() {
     api.duplicate = true;
     assert!(run(&api, "master")
         .unwrap_err()
+        .message
         .contains("merge_requests/7"));
     api.duplicate = false;
     api.target = next.clone();
@@ -1432,4 +1444,700 @@ fn switch_never_replaces_local_or_guesses_another_remote() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn attribution_tracks_merge_base_commits_and_local_lines() {
+    let f = Fixture::new(true);
+    let base = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["branch", "base"]);
+    f.save("a", "base\nnext\n");
+    f.git(&[
+        "commit",
+        "--author=Second <second@example.invalid>",
+        "-am",
+        "new line",
+    ]);
+    let head = f.git(&["rev-parse", "HEAD"]);
+    f.save("a", "base\nnext\nlocal\n");
+    let review = repo::scan(&f.path, "base").unwrap();
+    assert_eq!(review.origin_commit, base);
+    assert_eq!(review.head_commit, head);
+    let authors =
+        attribution::authors(&f.access, &f.path, "a", &[base.clone(), head.clone()]).unwrap();
+    assert_eq!(authors[0].as_ref().unwrap().author, "Fixture");
+    assert_eq!(authors[1].as_ref().unwrap().author, "Second");
+    assert_eq!(
+        info(&f.access, &f.path, "").unwrap().history[0].author,
+        "Second"
+    );
+    let read = |commit: &str, end, contents: Option<&str>| {
+        attribution::lines(
+            &f.access,
+            &f.path,
+            attribution::Query {
+                file: "a".into(),
+                commit: commit.into(),
+                start: 1,
+                end,
+                contents: contents.map(String::from),
+            },
+        )
+    };
+    let lines = read(&head, 3, Some("base\nnext\nlocal\n")).unwrap();
+    assert!(lines
+        .iter()
+        .any(|b| b.start == 3 && b.id.bytes().all(|x| x == b'0')));
+    assert!(lines
+        .iter()
+        .any(|b| b.start == 2 && b.author == "Second" && b.subject == "new line"));
+    assert_eq!(read(&base, 1, None).unwrap()[0].author, "Fixture");
+    assert!(read(&base, 1, Some("stale\n")).is_err());
+    assert!(read("--help", 1, None).is_err());
+    assert!(read(&head, 129, None).is_err());
+    assert!(attribution::authors(&f.access, &f.path, "../a", &[head]).is_err());
+}
+
+#[test]
+fn attribution_reuses_metadata_and_does_not_read_an_unrelated_worktree_edit() {
+    let f = Fixture::new(true);
+    let path = "app [1].ts";
+    f.save(path, "old\nmiddle\nlast\n");
+    f.git(&["add", "--", path]);
+    f.git(&["commit", "-m", "original"]);
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let staged = "old\nstaged\nlast\n";
+    f.save(path, staged);
+    f.git(&["add", "--", path]);
+    f.save(path, "unstaged\n");
+    let result = attribution::lines(
+        &f.access,
+        &f.path,
+        attribution::Query {
+            file: path.into(),
+            commit: head.clone(),
+            start: 1,
+            end: 3,
+            contents: Some(staged.into()),
+        },
+    )
+    .unwrap();
+    for n in [1, 3] {
+        let b = result.iter().find(|b| b.start == n).unwrap();
+        assert_eq!(b.author, "Fixture");
+        assert_eq!(b.subject, "original");
+    }
+    assert!(result
+        .iter()
+        .any(|b| b.start == 2 && b.id.bytes().all(|x| x == b'0')));
+    assert!(attribution::authors(&Access::default(), &f.path, path, &[head]).is_err());
+}
+
+fn split_fixture(staged: bool) -> (Fixture, Request) {
+    let mut f = Fixture::new(true);
+    f.save("a", "line one\r\nkeep\r\nline last");
+    f.git(&["commit", "-am", "second"]);
+    f.save("a", "chosen\r\nkeep\r\nnot chosen");
+    if staged {
+        f.git(&["add", "a"]);
+        f.save("a", "later\n");
+    }
+    let mut req = f.picks(&["a"]);
+    let view = hunks::view(&f.access, &req).unwrap();
+    assert_eq!(view.blocks.len(), 2);
+    let Action::Commit { files, .. } = &mut req.action else {
+        unreachable!()
+    };
+    files[0].blocks = Some(hunks::Selection {
+        token: view.token,
+        ids: vec![0],
+    });
+    (f, req)
+}
+
+#[test]
+fn desk15_partial_commit_preserves_staged_and_worktree() {
+    for staged in [false, true] {
+        let (f, q) = split_fixture(staged);
+        let original = fs::read(f.dir().join("a")).unwrap();
+        let index = fs::read(f.dir().join(".git/index")).unwrap();
+        let p = f.preview(&q);
+        assert!(p.files[0].contains("1/2 块"));
+        let data = ai::input(&f.access, &q).unwrap();
+        assert!(
+            data.payload.contains("+chosen")
+                && !data.payload.contains("not chosen")
+                && !data.payload.contains("later")
+        );
+        assert_eq!(index, fs::read(f.dir().join(".git/index")).unwrap());
+        execute(&f.access, &q, &p.token, &p.branch).unwrap();
+        assert_eq!(f.git(&["show", "HEAD:a"]), "chosen\r\nkeep\r\nline last");
+        assert_eq!(
+            f.git(&["show", ":a"]),
+            if staged {
+                "chosen\r\nkeep\r\nnot chosen"
+            } else {
+                "chosen\r\nkeep\r\nline last"
+            }
+        );
+        assert_eq!(fs::read(f.dir().join("a")).unwrap(), original);
+    }
+}
+#[test]
+fn desk15_reject_stale_and_invalid_blocks() {
+    let (f, q) = split_fixture(false);
+    for ids in [vec![], vec![0, 0], vec![2], vec![1, 0]] {
+        let mut bad = q.clone();
+        let Action::Commit { files, .. } = &mut bad.action else {
+            unreachable!()
+        };
+        files[0].blocks.as_mut().unwrap().ids = ids;
+        assert!(preview(&f.access, &bad).is_err());
+    }
+    let p = f.preview(&q);
+    f.save("a", "replaced");
+    assert!(execute(&f.access, &q, &p.token, &p.branch).is_err());
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+}
+#[test]
+fn desk15_review_scoped_and_redacted() {
+    let (mut f, q) = split_fixture(false);
+    f.save(".env", "local-only");
+    f.save("b", "api_key=sample\nhello\n");
+    let mut req = f.picks(&["a", "b", ".env"]);
+    let Action::Commit { files, .. } = &mut req.action else {
+        unreachable!()
+    };
+    let Action::Commit { files: split, .. } = q.action else {
+        unreachable!()
+    };
+    *files.iter_mut().find(|p| p.path == "a").unwrap() = split[0].clone();
+    req.action = Action::Review {
+        files: files.clone(),
+    };
+    let input = ai::input(&f.access, &req).unwrap();
+    assert_eq!(input.excluded, 1);
+    assert_eq!(input.hidden, 1);
+    for s in ["not chosen", "api_key", "sample", ".env", "local-only"] {
+        assert!(!input.payload.contains(s))
+    }
+    assert!(input.payload.contains("+1 chosen") && input.payload.contains("+2 hello"));
+    assert!(preview(&f.access, &req).is_err());
+    assert!(ai::generate(&f.access, &req, "invalid").is_err());
+}
+
+#[test]
+fn desk15_status_independent_of_base() {
+    let f = Fixture::new(true);
+    assert!(repo::scan(&f.path, "HEAD").unwrap().sync.is_none());
+    f.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    assert_eq!(
+        repo::scan(&f.path, "").unwrap().sync.unwrap().counts,
+        Some((0, 0))
+    );
+    f.git(&["commit", "--allow-empty", "-m", "ahead"]);
+    assert_eq!(
+        repo::scan(&f.path, "HEAD").unwrap().sync.unwrap().counts,
+        Some((1, 0))
+    );
+    f.git(&["switch", "-c", "remote", "HEAD~1"]);
+    f.git(&["commit", "--allow-empty", "-m", "other"]);
+    f.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    f.git(&["switch", "topic"]);
+    let sync = repo::scan(&f.path, "HEAD").unwrap().sync.unwrap();
+    assert_eq!(sync.remote, "origin/topic");
+    assert_eq!(sync.counts, Some((1, 1)));
+}
+
+#[test]
+fn desk15_mixed_add_remove_partial_push_to_fixture() {
+    let mut f = Fixture::new(true);
+    f.save("a", "keep\nremove\nend\n");
+    f.git(&["commit", "-am", "before"]);
+    let remote = local_destination(&f);
+    f.save("a", "insert\nkeep\nend\n");
+    f.save("whole", "whole");
+    f.save("untouched", "staged");
+    f.git(&["add", "untouched"]);
+    let single = f.picks(&["a"]);
+    let data = hunks::view(&f.access, &single).unwrap();
+    assert_eq!(data.blocks.len(), 2);
+    assert_eq!(data.blocks[0].removed, "");
+    assert_eq!(data.blocks[1].added, "");
+    let mut req = combined(&mut f, &["a", "whole"]);
+    let Action::CommitAndPush { files, .. } = &mut req.action else {
+        unreachable!()
+    };
+    files[0].blocks = Some(hunks::Selection {
+        token: data.token,
+        ids: vec![1],
+    });
+    f.run(req.action);
+    assert_eq!(raw(remote.path(), &["show", "topic:a"]), "keep\nend");
+    assert_eq!(raw(remote.path(), &["show", "topic:whole"]), "whole");
+    assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "untouched");
+    assert_eq!(f.git(&["diff", "--name-only"]), "a");
+}
+
+#[test]
+fn desk15_review_loopback() {
+    model_loopback(true)
+}
+
+#[test]
+fn conventional_commit_loopback() {
+    model_loopback(false)
+}
+
+fn model_loopback(reviewing: bool) {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    let (mut f, mut q) = split_fixture(true);
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    f.access.commit_ai = Some(
+        provider::configure(
+            &format!("http://{}", socket.local_addr().unwrap()),
+            "fixture-model",
+            "",
+        )
+        .unwrap(),
+    );
+    let initial = ai::input(&f.access, &q).unwrap();
+    let marker = "never-send-fixture";
+    f.save(
+        ".commitlintrc.cjs",
+        "module.exports = {extends: ['@commitlint/config-conventional']}; // never-send-fixture",
+    );
+    if reviewing {
+        let Action::Commit { files, .. } = q.action else {
+            unreachable!()
+        };
+        q.action = Action::Review { files };
+    } else {
+        assert_eq!(
+            ai::generate(&f.access, &q, &initial.token).unwrap_err(),
+            STALE
+        );
+    }
+    let shown = ai::input(&f.access, &q).unwrap();
+    assert_eq!(shown.conventional, !reviewing);
+    let handle = std::thread::spawn(move || {
+        socket.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        let mut stream = loop {
+            if let Ok((s, _)) = socket.accept() {
+                break s;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10))
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut size = 0usize;
+        for row in reader.by_ref().lines() {
+            let row = row.unwrap().to_lowercase();
+            if row.is_empty() {
+                break;
+            }
+            if let Some(s) = row.strip_prefix("content-length: ") {
+                size = s.parse().unwrap()
+            }
+        }
+        assert!((1..8192).contains(&size));
+        let mut bytes = vec![0; size];
+        reader.read_exact(&mut bytes).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["messages"][1]["content"], shown.payload);
+        assert_eq!(body["model"], "fixture-model");
+        assert!(!body.to_string().contains(marker));
+        assert!(body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains(if reviewing {
+                "审阅"
+            } else {
+                "Conventional Commits"
+            }));
+        let answer = if reviewing {
+            r#"{"findings":[{"file":1,"line":"+1","severity":"low","issue":"示例问题","fix":"示例建议"}]}"#
+        } else {
+            "修复校验错误"
+        };
+        let reply =
+            serde_json::json!({"choices":[{"message":{"content":answer},"finish_reason":"stop"}]})
+                .to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            reply.len(),
+            reply
+        )
+        .unwrap();
+    });
+    let answer = ai::generate(&f.access, &q, &shown.token).unwrap();
+    handle.join().unwrap();
+    if reviewing {
+        assert!(answer.contains("示例建议") && answer.contains(r#""path":"a""#));
+    } else {
+        assert_eq!(answer, "fix: 修复校验错误");
+    }
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+}
+
+#[test]
+fn review_location_binds_partial_index_and_head() {
+    for staged in [false, true] {
+        let (mut f, mut q) = split_fixture(staged);
+        let Action::Commit { files, .. } = q.action else {
+            unreachable!()
+        };
+        q.action = Action::Review { files };
+        let data = ai::input(&f.access, &q).unwrap();
+        let token = data.token.clone();
+        let raw = r#"{"findings":[{"file":1,"line":"+1","severity":"high","issue":"one","fix":"two","path":"wrong"},{"file":1,"line":"-1","severity":"medium","issue":"three","fix":"four"}]}"#;
+        let links = data.locations(&q, raw).unwrap().unwrap();
+        f.save("a", "new disk text");
+        f.git(&["add", "a"]);
+        f.git(&["commit", "-m", "later"]);
+        let before = f.git(&["status", "--porcelain"]);
+        let page = links.page(&f.access, &token, 0, None).unwrap();
+        assert_eq!(page.lines, ["chosen", "keep", "line last"]);
+        assert_eq!(page.target, 1);
+        assert_eq!(
+            links.page(&f.access, &token, 1, None).unwrap().lines[0],
+            "line one"
+        );
+        assert!(links.page(&f.access, "old", 0, None).is_err());
+        assert!(links.page(&f.access, &token, 2, None).is_err());
+        assert!(links.page(&f.access, &token, 0, Some(usize::MAX)).is_err());
+        assert_eq!(before, f.git(&["status", "--porcelain"]));
+        f.access.sources.clear();
+        assert!(links.page(&f.access, &token, 0, None).is_err());
+    }
+}
+
+#[test]
+fn review_location_uses_git_order_without_hidden_or_excluded_paths_in_feedback() {
+    let mut f = Fixture::new(true);
+    f.save(".env", "skip");
+    f.save("z.ts", "last");
+    f.save(
+        "token.ts",
+        &(0..30001).map(|n| format!("row {n}\n")).collect::<String>(),
+    );
+    let mut q = f.picks(&["z.ts", ".env", "token.ts"]);
+    let Action::Commit { mut files, .. } = q.action else {
+        unreachable!()
+    };
+    files.reverse();
+    q.action = Action::Review { files };
+    let data = ai::input(&f.access, &q).unwrap();
+    let preview = serde_json::to_string(&data).unwrap();
+    assert!(
+        !preview.contains("token.ts") && !preview.contains(".env") && !preview.contains("snapshot")
+    );
+    let token = data.token.clone();
+    let raw =
+        r#"{"findings":[{"file":1,"line":"+151","severity":"high","issue":"one","fix":"two"}]}"#;
+    let links = data.locations(&q, raw).unwrap().unwrap();
+    let page = links.page(&f.access, &token, 0, None).unwrap();
+    assert_eq!(page.lines[page.target - page.first], "row 150");
+    assert!(page.more && page.lines.len() == 121);
+    let end = links.page(&f.access, &token, 0, Some(30001)).unwrap();
+    assert!(!end.more);
+    assert_eq!(end.lines.last().unwrap(), "row 30000");
+    let mut samples = Vec::new();
+    for n in 0..20 {
+        let start = std::time::Instant::now();
+        let center = 1 + n * 1500;
+        let window = links.page(&f.access, &token, 0, Some(center)).unwrap();
+        assert_eq!(
+            window.lines[center - window.first],
+            format!("row {}", center - 1)
+        );
+        samples.push(start.elapsed().as_millis());
+    }
+    samples.sort();
+    println!(
+        "snapshot pages 30001 lines x 20, median {}ms p95 {}ms over500 {}",
+        samples[9],
+        samples[18],
+        samples.iter().filter(|&&t| t > 500).count()
+    );
+}
+
+#[test]
+fn editor_only_opens_regular_workspace_files_as_one_document() {
+    use editor::{command, Editor};
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new(true);
+    let file = "src/-示例 ; $name.ts";
+    let root = Path::new(&f.path);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join(file), "sample").unwrap();
+    for (app, id) in [
+        (Editor::Vscode, "com.microsoft.VSCode"),
+        (Editor::Webstorm, "com.jetbrains.WebStorm"),
+    ] {
+        let cmd = command(&f.access, &f.path, file, app).unwrap();
+        assert_eq!(cmd.get_program(), "/usr/bin/open");
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            ["-b", id, root.join(file).to_str().unwrap()]
+        );
+    }
+    assert!(serde_json::from_str::<Editor>("\"terminal\"").is_err());
+    assert!(command(&Access::default(), &f.path, file, Editor::Vscode).is_err());
+    symlink(root.join(file), root.join("link")).unwrap();
+    symlink(root.join("src"), root.join("alias")).unwrap();
+    for path in [
+        "/etc/hosts",
+        "../a",
+        ".Git/config",
+        "missing",
+        "src",
+        "link",
+        "alias/-示例 ; $name.ts",
+    ] {
+        assert!(command(&f.access, &f.path, path, Editor::Vscode).is_err());
+    }
+}
+
+#[test]
+fn first_push_ignores_different_upstream_and_publishes_only_current_branch() {
+    let mut f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.git(&["push", "origin", "topic"]);
+    let original = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["switch", "-c", "feature/ui", "--track", "origin/topic"]);
+    f.save("a", "current change");
+    let q = combined(&mut f, &["a"]);
+    let plan = f.preview(&q);
+    assert!(plan.summary.contains("新建"));
+    assert_eq!(plan.target, "origin/feature/ui");
+    assert_eq!(raw(dest.path(), &["branch", "--list", "feature/ui"]), "");
+    let result = execute(&f.access, &q, &plan.token, "").unwrap();
+    assert_eq!(result.push_error, None);
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "refs/heads/feature/ui"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "refs/heads/topic"]),
+        original
+    );
+    assert_eq!(
+        f.git(&["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/topic"
+    );
+}
+
+#[test]
+#[ignore = "run with Finder PATH, local nvm and offline disposable npm cache"]
+fn git_hooks_with_finder_path() {
+    let mut f = Fixture::new(true);
+    assert!(terminal::git_node(f.dir(), None).unwrap().is_none());
+    let dest = local_destination(&f);
+    f.save("package.json", r#"{"engines":{"node":">=22"}}"#);
+    let expected = terminal::tools(&f.access, &f.path)
+        .unwrap()
+        .versions
+        .into_iter()
+        .find(|s| s.starts_with("v22."))
+        .unwrap();
+    let auto = terminal::tools(&f.access, &f.path)
+        .unwrap()
+        .recommended
+        .unwrap();
+    assert!(
+        auto[1..]
+            .split('.')
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            >= 22
+    );
+    assert_eq!(
+        terminal::git_node(f.dir(), None)
+            .unwrap()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        auto
+    );
+    f.save(".nvmrc", "18");
+    assert!(terminal::tools(&f.access, &f.path)
+        .unwrap()
+        .recommended
+        .unwrap()
+        .starts_with("v18."));
+    f.access=Access::load(&serde_json::json!({"sources":[{"root":f.path,"base":"HEAD","node":expected}],"marks":{},"notes":[]}).to_string()).unwrap();
+    for hook in ["pre-commit", "commit-msg", "pre-push", "post-merge"] {
+        let file = format!(".git/hooks/{hook}");
+        f.save(&file,&format!("#!/bin/sh\nset -e\nnpx --version >/dev/null\ntest \"$(node -v)\" = \"{expected}\"\necho {hook} >> .git/ran\n"));
+        fs::set_permissions(f.dir().join(file), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::remove_file(f.dir().join(".nvmrc")).unwrap();
+    fs::remove_file(f.dir().join("package.json")).unwrap();
+    f.save("a", "example");
+    let q = combined(&mut f, &["a"]);
+    let p = f.preview(&q);
+    let receipt = execute(&f.access, &q, &p.token, "").unwrap();
+    assert_eq!(receipt.push_error, None);
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "topic"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+    f.git(&["switch", "-c", "side"]);
+    f.save("a", "other");
+    f.git(&["add", "a"]);
+    let q = f.picks(&["a"]);
+    f.run(q.action);
+    f.git(&["switch", "topic"]);
+    f.run(Action::Merge {
+        source: "refs/heads/side".into(),
+    });
+    let ran = fs::read_to_string(f.dir().join(".git/ran")).unwrap();
+    assert!(ran.starts_with("pre-commit\ncommit-msg\npre-push\n") && ran.ends_with("post-merge\n"));
+}
+
+#[test]
+fn veto_is_actionable_and_never_forwards_hook_output() {
+    let mut f = Fixture::new(true);
+    f.save("a", "edited");
+    f.save("delete", "keep staged");
+    f.git(&["add", "delete"]);
+    let before = f.git(&["write-tree"]);
+    let q = f.picks(&["a"]);
+    let plan = f.preview(&q);
+    f.save(".git/hooks/pre-commit","#!/bin/sh\necho 'pre-commit: npx: command not found; private-fixture /demo' >&2\nexit 127\n");
+    fs::set_permissions(
+        f.dir().join(".git/hooks/pre-commit"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    let msg = execute(&f.access, &q, &plan.token, "").unwrap_err().message;
+    assert!(
+        msg.contains("Git 提交失败")
+            && msg.contains("找不到 npx")
+            && !msg.contains("fixture")
+            && !msg.contains("/demo")
+    );
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+    assert_eq!(f.git(&["write-tree"]), before);
+    f.access.sources[0].node = Some("../../invalid".into());
+    assert!(execute(&f.access, &q, &plan.token, "")
+        .unwrap_err()
+        .message
+        .contains("Node 不可用"));
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+}
+
+#[test]
+#[ignore = "isolated offline test with GITDESK_HOOK_MODULES pointing to fixture CLI dependencies"]
+fn offline_commit_tools() {
+    let mut f = Fixture::new(true);
+    let modules = std::env::var_os("GITDESK_HOOK_MODULES").unwrap();
+    std::os::unix::fs::symlink(modules, f.dir().join("node_modules")).unwrap();
+    f.save(".gitignore", "node_modules\n");
+    f.save("package.json",r#"{"name":"sample","private":true,"engines":{"node":">=22"},"lint-staged":{"*.js":"eslint --fix --no-warn-ignored"}}"#);
+    f.save(
+        ".commitlintrc.cjs",
+        "module.exports = {extends:['@commitlint/config-conventional']}\n",
+    );
+    f.save(
+        "eslint.config.cjs",
+        "module.exports = [{rules:{'no-undef':'error'}}]\n",
+    );
+    f.git(&[
+        "add",
+        ".gitignore",
+        "package.json",
+        ".commitlintrc.cjs",
+        "eslint.config.cjs",
+    ]);
+    f.git(&["commit", "-m", "chore: 初始化校验"]);
+    for (hook, cmd) in [
+        ("pre-commit", "npx lint-staged --allow-empty"),
+        ("commit-msg", "npx --no-install commitlint --edit \"$1\""),
+    ] {
+        let path = format!(".git/hooks/{hook}");
+        f.save(
+            &path,
+            &format!("#!/bin/sh\nexport PATH=\"node_modules/.bin:$PATH\"\n{cmd}\n"),
+        );
+        fs::set_permissions(f.dir().join(path), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    f.save("delete", "keep staged");
+    f.git(&["add", "delete"]);
+    let before = f.git(&["write-tree"]);
+    for (code, subject, cause) in [
+        ("missingValue();\n", "fix: 修复逻辑", "ESLint"),
+        ("const a = 1;\n", "修复逻辑", "Commitlint"),
+        ("const a = 1;\n", "fix: 修复逻辑", ""),
+    ] {
+        f.save("demo.js", code);
+        let mut q = f.picks(&["demo.js"]);
+        let Action::Commit { message, .. } = &mut q.action else {
+            unreachable!()
+        };
+        *message = subject.into();
+        let p = f.preview(&q);
+        let result = execute(&f.access, &q, &p.token, "");
+        if cause.is_empty() {
+            result.unwrap();
+            assert_eq!(
+                f.git(&["show", "--pretty=", "--name-only", "HEAD"]),
+                "demo.js"
+            );
+            assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "delete");
+        } else {
+            let error = result.unwrap_err();
+            assert!(error.message.contains(cause), "{}", error.message);
+            let report = serde_json::to_string(&error).unwrap();
+            if cause == "ESLint" {
+                assert!(
+                    report.contains("demo.js")
+                        && report.contains("no-undef")
+                        && report.contains("missingValue")
+                );
+            } else {
+                assert!(report.contains("type-empty") && report.contains("subject-empty"));
+            }
+            assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+            assert_eq!(f.git(&["write-tree"]), before);
+        }
+        assert_eq!(fs::read_to_string(f.dir().join("demo.js")).unwrap(), code);
+    }
+}
+
+#[test]
+fn commit_and_push_reports_only_the_failed_check_without_pushing() {
+    let mut f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.save("demo.ts", "const total: number = 'string'\n");
+    let q = combined(&mut f, &["demo.ts"]);
+    let plan = f.preview(&q);
+    let hook = ".git/hooks/pre-commit";
+    f.save(hook,"#!/bin/sh\necho \"$PWD/demo.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\"\necho 'private-fixture' >&2\nexit 1\n");
+    fs::set_permissions(f.dir().join(hook), fs::Permissions::from_mode(0o700)).unwrap();
+    let failure = execute(&f.access, &q, &plan.token, "").unwrap_err();
+    assert!(failure.message.contains("TypeScript"));
+    let json = serde_json::to_value(failure).unwrap();
+    assert_eq!(json["issues"][0]["path"], "demo.ts");
+    assert_eq!(json["issues"][0]["line"], 1);
+    assert_eq!(json["issues"][0]["column"], 7);
+    assert_eq!(json["issues"][0]["rule"], "TS2322");
+    assert!(!json.to_string().contains("private-fixture"));
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+    assert!(raw(dest.path(), &["for-each-ref"]).is_empty());
 }

@@ -1,4 +1,5 @@
 use gitdesk::{
+    layout::{valid_panes, Layout, Panes},
     ops::{
         self,
         terminal::{self, Launch, Sessions},
@@ -120,7 +121,33 @@ async fn git_conflict_feedback(
     .map_err(|_| "生成冲突反馈中断，请重新打开预览。")?
 }
 
+#[tauri::command]
+async fn git_blocks(app: tauri::AppHandle, request: Request) -> Result<ops::hunks::View> {
+    tauri::async_runtime::spawn_blocking(move || ops::hunks::view(&access(&app)?, &request))
+        .await
+        .map_err(|_| "读取代码块中断")?
+}
 static GENERATING: Mutex<()> = Mutex::new(());
+// Only the last verified report can open a local source snapshot.
+static LOCATIONS: Mutex<Option<ops::ai::Locations>> = Mutex::new(None);
+#[tauri::command]
+async fn git_review_source(
+    app: tauri::AppHandle,
+    token: String,
+    index: usize,
+    center: Option<usize>,
+) -> Result<ops::ai::SourcePage> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = LOCATIONS
+            .lock()
+            .map_err(|_| "审阅记录暂不可用")?
+            .clone()
+            .ok_or("请重新审阅后定位")?;
+        snapshot.page(&access(&app)?, &token, index, center)
+    })
+    .await
+    .map_err(|_| "代码定位任务中断")?
+}
 #[tauri::command]
 async fn git_ai_preview(app: tauri::AppHandle, request: Request) -> Result<ops::ai::Input> {
     tauri::async_runtime::spawn_blocking(move || ops::ai::input(&access(&app)?, &request))
@@ -138,12 +165,57 @@ async fn git_ai_generate(app: tauri::AppHandle, request: Request, token: String)
         if fresh.token != token {
             return Err("生成期间仓库或模型配置有变化，请刷新并重新生成。".into());
         }
+        *LOCATIONS.lock().map_err(|_| "审阅记录暂不可用")? = fresh.locations(&request, &message)?;
         Ok(message)
     })
     .await
     .map_err(|_| "生成中断，原内容已保留。")?
 }
 static PENDING: Mutex<Option<(Request, String)>> = Mutex::new(None);
+#[tauri::command]
+async fn file_authors(
+    app: tauri::AppHandle,
+    path: String,
+    file: String,
+    commits: Vec<String>,
+) -> Result<Vec<Option<ops::Revision>>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::attribution::authors(&access(&app)?, &path, &file, &commits)
+    })
+    .await
+    .map_err(|_| "读取作者中断")?
+}
+#[tauri::command]
+async fn line_authors(
+    app: tauri::AppHandle,
+    path: String,
+    query: ops::attribution::Query,
+) -> Result<Vec<ops::attribution::Block>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::attribution::lines(&access(&app)?, &path, query)
+    })
+    .await
+    .map_err(|_| "读取行记录中断")?
+}
+#[tauri::command]
+async fn open_mr(url: String) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || ops::open_mr(&url))
+        .await
+        .map_err(|_| "打开浏览器任务中断")?
+}
+#[tauri::command]
+async fn open_editor(
+    app: tauri::AppHandle,
+    path: String,
+    file: String,
+    editor: ops::editor::Editor,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::editor::launch(&access(&app)?, &path, &file, editor)
+    })
+    .await
+    .map_err(|_| "打开编辑器任务中断")?
+}
 #[tauri::command]
 async fn git_info(app: tauri::AppHandle, path: String, source: String) -> Result<ops::Info> {
     tauri::async_runtime::spawn_blocking(move || ops::info(&access(&app)?, &path, &source))
@@ -169,7 +241,7 @@ async fn git_execute(
     app: tauri::AppHandle,
     token: String,
     confirmation: String,
-) -> Result<ops::Receipt> {
+) -> std::result::Result<ops::Receipt, ops::Failure> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = PENDING.try_lock().map_err(|_| "已有 Git 操作进行中")?;
         let (request, expected) = guard.take().ok_or("请先重新预览。")?;
@@ -217,13 +289,133 @@ async fn terminal_close(app: tauri::AppHandle, id: u32) -> Result<()> {
         .await
         .map_err(|_| "终端关闭中断")?
 }
+#[derive(Default)]
+struct LayoutState {
+    data: Layout,
+    displayed: Option<[u32; 2]>,
+    dirty: bool,
+}
+fn layout_path(app: &tauri::AppHandle) -> Result<PathBuf> {
+    Ok(settings(app)?.with_file_name("layout-v1.json"))
+}
+
+fn restore_window(window: &tauri::WebviewWindow, data: &Layout) -> Option<[u32; 2]> {
+    let monitor = window.current_monitor().ok()??;
+    let area = monitor
+        .work_area()
+        .size
+        .to_logical::<u32>(monitor.scale_factor());
+    let scale = window.scale_factor().ok()?;
+    let inner = window.inner_size().ok()?.to_logical::<u32>(scale);
+    let outer = window.outer_size().ok()?.to_logical::<u32>(scale);
+    let bounds = [
+        area.width
+            .saturating_sub(outer.width.saturating_sub(inner.width)),
+        area.height
+            .saturating_sub(outer.height.saturating_sub(inner.height)),
+    ];
+    let [w, h] = data.fitted(bounds)?;
+    if [inner.width, inner.height] != [w, h] {
+        window.set_size(tauri::LogicalSize::new(w, h)).ok()?;
+        let _ = window.center();
+    }
+    Some([w, h])
+}
+
+#[tauri::command]
+fn load_layout(state: tauri::State<'_, Mutex<LayoutState>>) -> Result<Panes> {
+    Ok(state.lock().map_err(|_| "无法读取布局")?.data.panes.clone())
+}
+
+fn flush_layout(app: &tauri::AppHandle, state: &mut LayoutState) -> Result<()> {
+    if state.dirty {
+        state
+            .data
+            .write(&layout_path(app)?)
+            .map_err(|_| "布局未保存，请检查磁盘空间")?;
+        state.dirty = false;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn save_layout(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Mutex<LayoutState>>,
+    panes: Panes,
+) -> Result<()> {
+    let mut state = state.lock().map_err(|_| "无法保存布局")?;
+    let panes = valid_panes(panes);
+    if state.data.panes != panes {
+        state.data.panes = panes;
+        state.dirty = true;
+    }
+    flush_layout(&app, &mut state)
+}
+
+fn flush_on_exit(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<Mutex<LayoutState>>() {
+        if let Ok(mut layout) = state.lock() {
+            let _ = flush_layout(app, &mut layout);
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
+            let data = layout_path(app.handle())
+                .map(|p| Layout::read(&p))
+                .unwrap_or_default();
+            let displayed = app
+                .get_webview_window("main")
+                .and_then(|w| restore_window(&w, &data));
+            app.manage(Mutex::new(LayoutState {
+                data,
+                displayed,
+                dirty: false,
+            }));
             app.manage(Sessions::new(app.path().resource_dir()?.join("shell")));
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            let app = window.app_handle();
+            // Track logical points in memory. Flush at rest and before teardown.
+            if let tauri::WindowEvent::Resized(size) = event {
+                let Some(state) = app.try_state::<Mutex<LayoutState>>() else {
+                    return;
+                };
+                let Ok(scale) = window.scale_factor() else {
+                    return;
+                };
+                let size = size.to_logical::<u32>(scale);
+                if size.width < 960
+                    || size.height < 610
+                    || window.is_fullscreen().unwrap_or(true)
+                    || window.is_minimized().unwrap_or(true)
+                {
+                    return;
+                }
+                let now = Some([size.width, size.height]);
+                if let Ok(mut layout) = state.lock() {
+                    if layout.displayed != now {
+                        layout.displayed = now;
+                        layout.data.window = now;
+                        layout.dirty = true;
+                    }
+                };
+            }
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. }
+                    | tauri::WindowEvent::Focused(false)
+                    | tauri::WindowEvent::Destroyed
+            ) {
+                flush_on_exit(app);
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<Sessions>().shutdown();
             }
@@ -234,12 +426,20 @@ fn main() {
             detail,
             load,
             save,
+            load_layout,
+            save_layout,
             copy_notes,
+            file_authors,
+            line_authors,
+            open_editor,
+            open_mr,
             git_info,
             git_ai_configure,
             git_conflict_feedback,
+            git_blocks,
             git_ai_preview,
             git_ai_generate,
+            git_review_source,
             git_preview,
             git_execute,
             project_tools,
@@ -256,6 +456,7 @@ fn main() {
                 event,
                 tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
             ) {
+                flush_on_exit(app);
                 app.state::<Sessions>().shutdown();
             }
         });

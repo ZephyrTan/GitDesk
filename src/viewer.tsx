@@ -1,19 +1,30 @@
-import { useMemo, useState, useEffect } from 'react'
+import { ChangeRail } from './ChangeRail'
+import { Authors, LineAuthors } from './Authors'
+import { useRef, useMemo, useState, useEffect } from 'react'
 import {
+  ExternalLink,
+  ChevronDown,
   Columns2,
   Rows3,
   ChevronsUpDown,
   MessageSquarePlus,
   AlertCircle,
-  ArrowRight,
   FileCode2,
 } from 'lucide-react'
+import { ResizeHandle } from './ResizeHandle'
 import { ByteViewer, PlainPair } from './ByteViewer'
 import { makeRows, type Row, type Side } from './diff'
-import { name, labels, type Detail, type Item, type Note } from './model'
+import { name, labels, type Detail, type Item, type Editor, type Note } from './model'
 type Props = {
   focusNote?: Note
   item: Item
+  launcher?: {
+    editor: Editor
+    opening: boolean
+    unavailable: string
+    openEditor: () => void
+    select: (editor: Editor) => void
+  }
   mode: string
   setMode: (m: string) => void
   detail?: Detail
@@ -87,6 +98,7 @@ function cell(s: Side | undefined, left: boolean, row: Row, note: Props['note'])
 }
 export function Viewer({
   focusNote,
+  launcher,
   item,
   mode,
   setMode,
@@ -97,6 +109,7 @@ export function Viewer({
   split,
   setSplit,
 }: Props) {
+  const area = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   useEffect(() => {
     if (focusNote?.location.match(/L[0-9]+$/)) setFull(true)
@@ -129,6 +142,7 @@ export function Viewer({
   const problem = err || f.issue
   const plain = typeof result === 'string'
   const size = (value?: number) => (value === undefined ? '' : ' · ' + value.toLocaleString() + ' B')
+  const editorName = launcher?.editor === 'webstorm' ? 'WebStorm' : 'VS Code'
   const path = f.path.slice(0, f.path.length - name(f.path).length)
   const sides = [
     since ? '上次审阅' : stage ? 'HEAD' : item.repo.base === 'HEAD' ? 'HEAD' : item.repo.base + ' · 分支起点',
@@ -155,6 +169,45 @@ export function Viewer({
             {[f.mode, f.oldMode, f.headMode, f.indexMode].includes('120000') ? '符号链接' : '敏感文件'} · AI
             已排除
           </span>
+        )}
+        {launcher && (
+          <div className="editor-launch" role="group" aria-label="外部编辑器">
+            <button
+              aria-label={'用 ' + editorName + ' 打开工作区文件'}
+              aria-keyshortcuts="Meta+Shift+O"
+              disabled={!!launcher.unavailable || launcher.opening}
+              title={launcher.unavailable || '用 ' + editorName + ' 打开磁盘上的工作区文件  ⌘⇧O'}
+              onClick={launcher.openEditor}
+            >
+              <ExternalLink size={14} />
+              <span>
+                {launcher.opening ? (
+                  '正在打开…'
+                ) : (
+                  <>
+                    <span className="editor-verb">用 </span>
+                    {editorName}
+                    <span className="editor-verb"> 打开</span>
+                  </>
+                )}
+              </span>
+            </button>
+            <label title="选择默认编辑器">
+              <ChevronDown size={13} />
+              <select
+                aria-label="选择默认编辑器"
+                value={launcher.editor}
+                disabled={launcher.opening}
+                onChange={(e) => {
+                  launcher.select(e.target.value === 'webstorm' ? 'webstorm' : 'vscode')
+                  e.currentTarget.blur()
+                }}
+              >
+                <option value="vscode">VS Code</option>
+                <option value="webstorm">WebStorm</option>
+              </select>
+            </label>
+          </div>
         )}
         {!detail?.bytes && (
           <button
@@ -197,69 +250,104 @@ export function Viewer({
           )}
         </div>
       )}
-      <div className={'legends ' + (split ? '' : 'single')}>
-        <span>
-          {sides[0]} {!since && old !== newMode && old}
-          {size(detail?.bytes?.beforeSize)}
-        </span>
-        {!split && <ArrowRight size={14} />}
-        <span>
-          {sides[1]} {!since && old !== newMode && newMode}
-          {size(detail?.bytes?.afterSize)}
-        </span>
-      </div>
-      {!problem && detail?.bytes ? (
-        <ByteViewer
-          key={JSON.stringify([item.key, mode, f.version, f.stageVersion])}
-          initial={detail}
+      <div className="review-columns">
+        <Authors
+          key={JSON.stringify([mode, item.repo.originCommit, item.repo.headCommit])}
           item={item}
-          staged={stage}
+          stage={stage}
+          since={since}
           split={split}
+          labels={[
+            sides[0] + (!since && old !== newMode ? ' ' + old : '') + size(detail?.bytes?.beforeSize),
+            sides[1] + (!since && old !== newMode ? ' ' + newMode : '') + size(detail?.bytes?.afterSize),
+          ]}
         />
-      ) : (
-        <div className="diff" key={item.key + mode + f.version} data-ready={!problem && (!!data || plain)}>
-          {problem ? (
-            <div className="center">
-              <AlertCircle />
-              <b>{problem}</b>
-            </div>
-          ) : plain && detail && before !== undefined ? (
-            <>
-              <div className="notice">差异较长，已展开两侧原文</div>
-              <PlainPair texts={[before, detail.after]} split={split} />
-            </>
-          ) : !data ? (
-            <div className="center">读取差异中…</div>
-          ) : (
-            <>
-              {!data.added && !data.removed && (
-                <div className="notice">
-                  {old !== newMode ? '仅有文件模式或存在状态变化' : '两侧文本相同，请留意暂存区或文件状态'}
+        {!problem && detail?.bytes ? (
+          <ByteViewer
+            key={JSON.stringify([item.key, mode, f.version, f.stageVersion])}
+            initial={detail}
+            item={item}
+            staged={stage}
+            split={split}
+          />
+        ) : (
+          <div className="diff-area">
+            <div
+              ref={area}
+              className="diff"
+              key={item.key + mode + f.version}
+              data-ready={!problem && (!!data || plain)}
+            >
+              {problem ? (
+                <div className="center">
+                  <AlertCircle />
+                  <b>{problem}</b>
                 </div>
+              ) : plain && detail && before !== undefined ? (
+                <>
+                  <div className="notice">差异较长，已展开两侧原文</div>
+                  <PlainPair texts={[before, detail.after]} split={split} />
+                </>
+              ) : !data ? (
+                <div className="center">读取差异中…</div>
+              ) : (
+                <>
+                  {!data.added && !data.removed && (
+                    <div className="notice">
+                      {old !== newMode
+                        ? '仅有文件模式或存在状态变化'
+                        : '两侧文本相同，请留意暂存区或文件状态'}
+                    </div>
+                  )}
+                  {data.rows.map((r, i) =>
+                    r.gap ? (
+                      <button className="gap" key={i} onClick={() => setFull(true)}>
+                        展开 {r.gap} 行未改动代码
+                      </button>
+                    ) : split ? (
+                      <div key={i} className="row">
+                        {cell(r.left, true, r, note)}
+                        {cell(r.right, false, r, note)}
+                      </div>
+                    ) : (
+                      <div key={i} className={'cell ' + (r.changed ? (r.left ? 'minus' : 'plus') : '')}>
+                        <N s={r.left} side="原文件" note={note} />
+                        <N s={r.right} side="新文件" note={note} />
+                        <span className="sign">{r.changed ? (r.left ? '−' : '+') : ''}</span>
+                        <Code s={r.right || r.left} />
+                      </div>
+                    ),
+                  )}
+                </>
               )}
-              {data.rows.map((r, i) =>
-                r.gap ? (
-                  <button className="gap" key={i} onClick={() => setFull(true)}>
-                    展开 {r.gap} 行未改动代码
-                  </button>
-                ) : split ? (
-                  <div key={i} className="row">
-                    {cell(r.left, true, r, note)}
-                    {cell(r.right, false, r, note)}
-                  </div>
-                ) : (
-                  <div key={i} className={'cell ' + (r.changed ? (r.left ? 'minus' : 'plus') : '')}>
-                    <N s={r.left} side="原文件" note={note} />
-                    <N s={r.right} side="新文件" note={note} />
-                    <span className="sign">{r.changed ? (r.left ? '−' : '+') : ''}</span>
-                    <Code s={r.right || r.left} />
-                  </div>
-                ),
-              )}
-            </>
-          )}
-        </div>
-      )}
+            </div>
+            {!problem && data && detail && before !== undefined && (
+              <>
+                <ChangeRail area={area} rows={data.rows} />
+                <LineAuthors
+                  key={JSON.stringify([
+                    mode,
+                    full,
+                    split,
+                    f.version,
+                    f.stageVersion,
+                    item.repo.originCommit,
+                    item.repo.headCommit,
+                  ])}
+                  area={area}
+                  item={item}
+                  stage={stage}
+                  since={since}
+                  after={detail.after}
+                  before={before}
+                  split={split}
+                />
+              </>
+            )}
+          </div>
+        )}
+        {split && <ResizeHandle pane="diff" />}
+      </div>
     </>
   )
 }

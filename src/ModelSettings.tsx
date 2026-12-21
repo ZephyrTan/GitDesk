@@ -1,3 +1,5 @@
+import { notify } from './toast'
+import { present } from './ToastHost'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { SlidersHorizontal, X } from 'lucide-react'
@@ -19,8 +21,8 @@ export function ModelSettings({ value, onSave, disabled }: Props) {
         className="model-button"
         type="button"
         disabled={disabled}
-        title={'配置提交说明模型 · ' + label}
-        aria-label="配置提交说明模型"
+        title={'配置提交与审阅模型 · ' + label}
+        aria-label="配置提交与审阅模型"
         onClick={() => setOpen(true)}
       >
         <SlidersHorizontal size={14} />
@@ -43,8 +45,8 @@ function Editor({ value, onSave, close }: Omit<Props, 'disabled'> & { close: () 
   const local = endpoint.trim().startsWith('http://')
   useEffect(() => {
     const box = modal.current!
-    box.showModal()
-    return () => box.close()
+    const dismissDialog = present(box)
+    return dismissDialog
   }, [])
   function dismiss() {
     if (!lock.current) close()
@@ -70,6 +72,7 @@ function Editor({ value, onSave, close }: Omit<Props, 'disabled'> & { close: () 
       }
     } catch (e) {
       setError(String(e))
+      notify('模型配置失败，请检查设置', 'error')
     } finally {
       if (key.current) key.current.value = ''
       lock.current = false
@@ -80,7 +83,7 @@ function Editor({ value, onSave, close }: Omit<Props, 'disabled'> & { close: () 
     <dialog
       ref={modal}
       className="model-editor"
-      aria-label="提交说明模型"
+      aria-label="提交与审阅模型"
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -94,7 +97,7 @@ function Editor({ value, onSave, close }: Omit<Props, 'disabled'> & { close: () 
         }}
       >
         <header>
-          <h2>提交说明模型</h2>
+          <h2>提交与审阅模型</h2>
           <button type="button" className="icon" title="关闭模型设置" disabled={busy} onClick={dismiss}>
             <X size={17} />
           </button>
@@ -166,10 +169,10 @@ function Editor({ value, onSave, close }: Omit<Props, 'disabled'> & { close: () 
                   <small>仅存入 macOS 钥匙串。换地址后需单独配置。</small>
                 </label>
               )}
-              <small>保存时不联网。每次生成前可核对发送内容和接收地址，服务商可能计费。</small>
+              <small>保存时不联网。AI 审阅和生成提交说明前可核对内容与接收地址，服务商可能计费。</small>
             </>
           ) : (
-            <small>使用本机已有的 Codex 账号与额度。切换服务只影响提交说明。</small>
+            <small>使用本机已有的 Codex 账号与额度。用于 AI 审阅和生成提交说明。</small>
           )}
           {error && (
             <div className="git-error" role="alert">

@@ -179,7 +179,7 @@ pub(super) fn apply(
     p: &Preview,
     source: &str,
     files: &[Resolution],
-) -> Result<String> {
+) -> std::result::Result<String, super::Failure> {
     let tree = resolved_tree(r, p, files)?;
     r.require_idle()?;
     r.clean()?;
@@ -206,7 +206,7 @@ pub(super) fn apply(
         None,
     )?;
     if merge.code != 1 {
-        return Err(format!("实际合并没有产生预期冲突。{IN_PROGRESS}"));
+        return Err(format!("实际合并没有产生预期冲突。{IN_PROGRESS}").into());
     }
     let valid = || -> Result<bool> {
         Ok(r.head()? == p.head
@@ -232,7 +232,7 @@ pub(super) fn apply(
         .code
             != 0
     {
-        return Err(format!("冲突或工作区与预览不同。{IN_PROGRESS}"));
+        return Err(format!("冲突或工作区与预览不同。{IN_PROGRESS}").into());
     }
     let tree_arg = format!("--source={tree}");
     let mut args = vec![
@@ -262,22 +262,25 @@ pub(super) fn apply(
             .map_err(|_| format!("无法确认所选删除项。{IN_PROGRESS}"))?;
     }
     if !valid()? || r.run(&["write-tree"])? != tree {
-        return Err(format!("解决后的索引与预览不同。{IN_PROGRESS}"));
+        return Err(format!("解决后的索引与预览不同。{IN_PROGRESS}").into());
     }
     let name = source
         .strip_prefix("refs/heads/")
         .or_else(|| source.strip_prefix("refs/remotes/"))
         .unwrap_or(source);
     let msg = format!("合并 {name} 到 {} 并解决冲突", p.branch);
-    r.run(&["commit", "--quiet", "-m", &msg])
-        .map_err(|e| format!("{e} {IN_PROGRESS}"))?;
+    r.commit(&["commit", "--quiet", "-m", &msg], None, None)
+        .map_err(|mut e| {
+            e.message.push_str(IN_PROGRESS);
+            e
+        })?;
     let actual = r.head()?;
     if !verify_oid(&actual)
         || r.branch()? != p.branch
         || r.run(&["rev-parse", "HEAD^{tree}"])? != tree
         || r.run(&["log", "-1", "--format=%P", "HEAD"])? != format!("{} {}", p.head, p.other)
     {
-        return Err(format!("最终提交和预览不一致。{IN_PROGRESS}"));
+        return Err(format!("最终提交和预览不一致。{IN_PROGRESS}").into());
     }
     Ok(format!(
         "已解决 {} 个文件的冲突，合并到 {}，本地提交 {}。",

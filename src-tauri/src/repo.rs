@@ -11,8 +11,8 @@ use wait_timeout::ChildExt;
 
 pub type Result<T> = std::result::Result<T, String>;
 mod content;
-pub(crate) use content::verify_blobs;
 pub use content::{detail_page, Detail};
+pub(crate) use content::{regular_file, verify_blobs};
 const MAX_FILES: usize = 10000;
 const STALE: &str = "文件已变化，请刷新后重新审阅";
 const GIT_ERROR: &str = "Git 读取失败，请确认目录是可访问的仓库、分支有效且本地对象完整";
@@ -159,8 +159,41 @@ pub struct Review {
     pub root: String,
     pub branch: String,
     pub base: String,
+    pub origin_commit: String,
+    pub head_commit: String,
     pub refs: Vec<String>,
     pub files: Vec<Change>,
+    pub sync: Option<SyncStatus>,
+}
+#[derive(Serialize)]
+pub struct SyncStatus {
+    pub remote: String,
+    pub counts: Option<(usize, usize)>,
+}
+fn sync_status(dir: &Path, head: &str, remote: (String, String)) -> SyncStatus {
+    let (remote, id) = remote;
+    let counts = if head == id {
+        Some((0, 0))
+    } else if head == "(initial)" {
+        None
+    } else {
+        text(
+            dir,
+            &[
+                "rev-list",
+                "--left-right",
+                "--count",
+                &format!("{head}...{id}"),
+                "--",
+            ],
+        )
+        .ok()
+        .and_then(|s| {
+            let (a, b) = s.trim().split_once('\t')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+    };
+    SyncStatus { remote, counts }
 }
 fn entry(m: &mut BTreeMap<String, Change>, p: &str) -> Result<()> {
     safe_path(p)?;
@@ -233,6 +266,7 @@ struct Comparison {
     refs: Vec<String>,
     base: String,
     tip: Option<String>,
+    remote: Option<(String, String)>,
 }
 
 // Resolve names and object IDs together. The short label alone cannot distinguish
@@ -262,11 +296,8 @@ fn comparison(dir: &Path, branch: &str, choice: &str) -> Result<Comparison> {
             continue;
         }
         refs.push(label.to_owned());
-        if !choice.is_empty() {
-            if label == choice && choice != "HEAD" {
-                selected = Some((label, id));
-            }
-            continue;
+        if !choice.is_empty() && label == choice && choice != "HEAD" {
+            selected = Some((label, id));
         }
         if full.strip_prefix("refs/heads/") == Some(branch) {
             upstream = tracking;
@@ -280,38 +311,47 @@ fn comparison(dir: &Path, branch: &str, choice: &str) -> Result<Comparison> {
             }
         }
     }
+    let matched = candidates
+        .iter()
+        .find(|(full, ..)| *full == upstream)
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|(_, remote, ..)| *remote == "origin")
+        })
+        .or(match candidates.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        });
     if choice.is_empty() {
-        let matched = candidates
-            .iter()
-            .find(|(full, ..)| *full == upstream)
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .find(|(_, remote, ..)| *remote == "origin")
-            })
-            .or(match candidates.as_slice() {
-                [only] => Some(only),
-                _ => None,
-            });
         selected = matched.map(|&(_, _, label, id)| (label, id));
     } else if choice != "HEAD" && selected.is_none() {
         return Err("比较分支已不存在，请重新选基准".into());
     }
     Ok(Comparison {
         refs,
+        remote: matched.map(|&(_, _, label, id)| (label.into(), id.into())),
         base: selected.map_or("HEAD", |(name, _)| name).into(),
         tip: selected.map(|(_, id)| id.to_owned()),
     })
 }
 
 pub fn scan(path: &str, choice: &str) -> Result<Review> {
-    scan_matching(path, choice, |_| true)
+    scan_impl(path, choice, |_| true, true)
 }
 
 pub(crate) fn scan_matching(
     path: &str,
     choice: &str,
     include: impl Fn(&str) -> bool,
+) -> Result<Review> {
+    scan_impl(path, choice, include, false)
+}
+fn scan_impl(
+    path: &str,
+    choice: &str,
+    include: impl Fn(&str) -> bool,
+    overview: bool,
 ) -> Result<Review> {
     let dir = root(path)?;
     let mut files = BTreeMap::new();
@@ -329,10 +369,17 @@ pub(crate) fn scan_matching(
         ],
     )?;
     let (branch, head) = parse_status(&s, &mut files)?;
-    let Comparison { refs, base, tip } = comparison(&dir, &branch, choice)?;
+    let Comparison {
+        refs,
+        base,
+        tip,
+        remote,
+    } = comparison(&dir, &branch, choice)?;
+    let mut origin_commit = head.clone();
     if let Some(id) = tip.filter(|id| head != "(initial)" && id != &head) {
         let ancestor = text(&dir, &["merge-base", &id, &head])
             .map_err(|_| "没有共同的分支起点，请改用 HEAD")?;
+        origin_commit = ancestor.trim().into();
         let raw = text(
             &dir,
             &[
@@ -406,6 +453,11 @@ pub(crate) fn scan_matching(
         root: dir.to_str().ok_or(GIT_ERROR)?.into(),
         branch,
         base,
+        origin_commit,
+        sync: remote
+            .filter(|_| overview)
+            .map(|pair| sync_status(&dir, &head, pair)),
+        head_commit: head,
         refs,
         files: files.into_values().collect(),
     })

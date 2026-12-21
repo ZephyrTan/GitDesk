@@ -94,6 +94,20 @@ fn link_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(crate) fn regular_file(path: &Path) -> Result<(fs::File, fs::Metadata)> {
+    // Darwin O_NOFOLLOW_ANY | O_NONBLOCK, including all parent components.
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| "无法读取文件或路径包含链接")?;
+    let meta = f.metadata().map_err(|_| STALE)?;
+    if !meta.is_file() {
+        return Err(STALE.into());
+    }
+    Ok((f, meta))
+}
+
 pub(super) fn disk(dir: &Path, path: &str, offset: Option<u64>) -> Result<(Content, String)> {
     safe_path(path)?;
     let path = dir.join(path);
@@ -108,16 +122,7 @@ pub(super) fn disk(dir: &Path, path: &str, offset: Option<u64>) -> Result<(Conte
     if !entry.is_file() {
         return Err("目录、子模块或特殊设备无法作为文件读取".into());
     }
-    // Darwin O_NOFOLLOW_ANY | O_NONBLOCK, including all parent components.
-    let mut f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|_| "无法读取文件或路径包含链接")?;
-    let meta = f.metadata().map_err(|_| STALE)?;
-    if !meta.is_file() {
-        return Err(STALE.into());
-    }
+    let (mut f, meta) = regular_file(&path)?;
     let mode = if meta.permissions().mode() & 0o111 != 0 {
         "100755"
     } else {

@@ -1,3 +1,7 @@
+import { notify as say } from './toast'
+import { present, ToastHost } from './ToastHost'
+import { ProjectStatus } from './ProjectStatus'
+import { BasePicker } from './BranchPicker'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useEffectEvent, useRef, useState, useMemo, type ReactNode } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -10,6 +14,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ClipboardCheck,
   Copy,
   FolderGit2,
@@ -49,6 +55,7 @@ import {
   labels,
   type Review,
   type Memory,
+  type Editor,
   type Detail,
   type Source,
   type Item,
@@ -60,7 +67,7 @@ import { ProjectDock } from './ProjectDock'
 import type { ToolRequest } from './projectTools'
 import { RepoMenu, menuTrigger, type MenuTarget } from './RepoMenu'
 import type { GitEntry } from './git'
-import { SidebarHandle } from './SidebarHandle'
+import { loadPaneSizes, ResizeHandle, savePaneSizes } from './ResizeHandle'
 import { GitPanel, type CommitDraft } from './GitPanel'
 
 const desktop = isTauri()
@@ -79,9 +86,9 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
   const modal = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = modal.current!
-    d.showModal()
+    const dismissDialog = present(d)
     d.querySelector('textarea')?.focus()
-    return () => d.close()
+    return dismissDialog
   }, [])
   return (
     <dialog
@@ -119,11 +126,10 @@ function App() {
   const [focusNote, setFocusNote] = useState<Note>()
   const [refreshDetail, retry] = useState(0)
   const [split, setSplit] = useState(true),
-    [toast, setToast] = useState(''),
     [checking, setChecking] = useState(false)
   const [filter, setFilter] = useState('all'),
     [query, setQuery] = useState('')
-  const [fold, setFold] = useState<string[]>([])
+  const [fold, setFold] = useState(() => new Set<string>())
   const [popup, setPopup] = useState(''),
     [draft, setDraft] = useState(''),
     [where, setWhere] = useState(''),
@@ -162,6 +168,15 @@ function App() {
     () => projectRows(reviews, sources, memory.pinned),
     [reviews, sources, memory.pinned],
   )
+  const toolProjects = useMemo(
+    () =>
+      projects.map(({ repo, source }) => ({
+        root: repo.root,
+        source: source.root,
+        unavailable: !!repo.error,
+      })),
+    [projects],
+  )
   const visible = useMemo(() => projects.flatMap(({ index }) => groups[index].files), [groups, projects])
   const cur = visible.find((x) => x.key === selection) || visible[0]
   const idx = visible.indexOf(cur)
@@ -188,19 +203,15 @@ function App() {
   const done = all.length - gate.pending.length
   const reviewed = view === 'stage' ? cur?.indexOk : cur?.approved
   const notesHere = notes.filter((n) => n.key === key)
-  const pillMap = [
+  const allFolded = projects.length > 0 && projects.every(({ repo }) => fold.has(repo.root))
+  const FoldIcon = allFolded ? ChevronsUpDown : ChevronsDownUp
+  const filters = [
     ['all', '全部', all.length],
     ['pending', '待审', gate.pending.length],
     ['changed', '复审', all.filter((x) => x.changed).length],
     ['new', '未跟踪', all.filter((x) => x.file.kind === 'U').length],
   ] as const
-  const toastTimer = useRef<number>(0)
-  function say(t: string) {
-    setToast(t)
-    clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToast(''), 3200)
-  }
-  function update(next: Memory) {
+  function update(next: Memory, confirmation?: string) {
     live.current = next
     setMemory(next)
     if (!next.sources.length && !memory.sources.length) return
@@ -208,11 +219,17 @@ function App() {
       const data = JSON.stringify(next)
       saving = saving
         .then(() => invoke<void>('save', { data }))
-        .then(() => setSaveError(''))
-        .catch((e) => setSaveError(String(e)))
+        .then(() => {
+          setSaveError('')
+          if (confirmation) say(confirmation, 'success')
+        })
+        .catch((e) => {
+          setSaveError(String(e))
+          say('设置或审阅记录未保存，请检查本机存储空间', 'error')
+        })
     }
   }
-  async function refresh(src = live.current.sources, manual = false) {
+  async function refresh(src = live.current.sources, manual = false, announce = false) {
     if (busy.current && !manual) return
     const request = ++seq.current
     busy.current = true
@@ -234,6 +251,15 @@ function App() {
     const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     setStamp(now)
     setReal(results)
+    if (announce) {
+      const errors = results.filter((r) => r.error).length
+      if (errors) say(errors + ' 个仓库刷新失败，请检查项目状态', 'error')
+      else
+        say(
+          results.length ? '已刷新 ' + results.length + ' 个仓库' : '暂无本地仓库可刷新',
+          results.length ? 'success' : 'info',
+        )
+    }
     setChecking(false)
     busy.current = false
     if (manual && request === seq.current) retry((r) => r + 1)
@@ -242,7 +268,9 @@ function App() {
     let canceled = false
     async function boot() {
       try {
-        const raw = desktop ? await invoke<string>('load') : ''
+        const [raw] = desktop
+          ? await Promise.all([invoke<string>('load'), loadPaneSizes((text) => say(text, 'warning'))])
+          : ['']
         const m: Memory = raw ? JSON.parse(raw) : initial()
         if (!Array.isArray(m.sources) || !Array.isArray(m.notes) || !m.marks)
           throw Error('审阅记录无法解析，已暂停写入')
@@ -260,6 +288,19 @@ function App() {
       canceled = true
     }
   }, [])
+  useEffect(() => {
+    if (!desktop || !loaded) return
+    let timer = 0
+    const resize = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(savePaneSizes, 300)
+    }
+    window.addEventListener('resize', resize)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('resize', resize)
+    }
+  }, [loaded])
   useEffect(() => {
     if (!loaded || sample || popup) return
     const tick = () => {
@@ -313,7 +354,7 @@ function App() {
     const roots = next.map((s) => s.root)
     if (Array.from(running.current.values()).some((root) => !roots.includes(root))) {
       close()
-      say('请先关闭该项目正在运行的终端和脚本')
+      say('请先关闭该项目正在运行的终端和脚本', 'warning')
       return
     }
     if (tool && !roots.includes(tool.source) && !running.current.size) setTool(undefined)
@@ -330,8 +371,12 @@ function App() {
               ),
             ),
           }
-    update({ ...nextMemory, sources: next, commitAi: memory.commitAi })
-    setFold([])
+    const delta = next.length - memory.sources.length
+    update(
+      { ...nextMemory, sources: next, commitAi: memory.commitAi },
+      delta > 0 ? '已添加 ' + delta + ' 个仓库' : delta < 0 ? '已从列表移出仓库' : '对比基准已更新',
+    )
+    setFold(new Set())
     setFilter('all')
     setQuery('')
     setSelection('')
@@ -357,12 +402,12 @@ function App() {
         if (!next.some((s) => s.root === root)) next.push({ root, base: '' })
       }
       if (next.length === live.current.sources.length) {
-        say('仓库已在列表中')
+        say('仓库已在列表中', 'warning')
         return
       }
       changeSources(next)
     } catch (e) {
-      say(String(e))
+      say(String(e), 'error')
     }
   }
   function jump(x: Item, stage = false, clear = false) {
@@ -375,14 +420,19 @@ function App() {
     setMode(stage ? 'stage' : 'auto')
     setFocusNote(undefined)
     setPopup('')
-    setFold((prev) => prev.filter((p) => p !== x.repo.root))
+    setFold((prev) => {
+      if (!prev.has(x.repo.root)) return prev
+      const next = new Set(prev)
+      next.delete(x.repo.root)
+      return next
+    })
   }
   function step(delta: number) {
     if (visible.length) jump(visible[(idx + visible.length + delta) % visible.length])
   }
   function accept(back = false) {
     if (!cur || popup || !detail || file.issue || !document.querySelector('.diff[data-ready="true"]')) {
-      say('请先查看完整差异')
+      say('请先查看完整差异', 'warning')
       return
     }
     const stage = view === 'stage',
@@ -391,7 +441,7 @@ function App() {
       delete nextMarks[key + (stage ? '#' : '')]
       if (!stage && detail.identical) delete nextMarks[key + '#']
       update({ ...memory, marks: nextMarks })
-      say('已撤销审阅标记')
+      say('已撤销审阅标记', 'success')
       return
     }
     if (!stage) {
@@ -443,13 +493,13 @@ function App() {
     }
     update({ ...memory, notes: [...records, note] })
     setPopup('')
-    say('已添加批注，可在「反馈给 AI」中复制')
+    say('已添加批注，可在「反馈给 AI」中复制', 'success')
   }
   function locate(n: Note) {
     const x = all.find((a) => a.key === n.key)
     if (!x) {
       close()
-      say('对应文件已不在当前比较范围')
+      say('对应文件已不在当前比较范围', 'warning')
       return
     }
     const staged = n.location.startsWith('暂存区')
@@ -457,16 +507,40 @@ function App() {
     setMode(staged ? 'stage' : n.location.startsWith('上次审阅后') ? 'since' : 'work')
     setFocusNote({ ...n })
     if (n.version !== (staged ? x.file.stageVersion : x.file.version))
-      say('代码版本已变，标记的是原行号，请重新核对')
+      say('代码版本已变，标记的是原行号，请重新核对', 'warning')
+  }
+  const editor: Editor = memory.editor === 'webstorm' ? 'webstorm' : 'vscode'
+  const editorLock = useRef(false)
+  const [opening, setOpening] = useState(false)
+  const unavailable =
+    sample || !desktop
+      ? '请先添加本地仓库'
+      : cur?.file.kind === 'D'
+        ? '工作区文件已删除'
+        : !cur || !['100644', '100755'].includes(cur.file.mode)
+          ? '仅支持工作区中的普通文件'
+          : ''
+  async function openEditor() {
+    if (popup || context || editorLock.current || !cur) return
+    if (unavailable) return say(unavailable, 'warning')
+    editorLock.current = true
+    setOpening(true)
+    try {
+      await saving
+      await invoke('open_editor', { path: cur.repo.root, file: cur.file.path, editor })
+    } catch (e) {
+      say(String(e), 'error')
+    } finally {
+      editorLock.current = false
+      setOpening(false)
+    }
   }
   async function copy() {
     try {
-      await copyFeedback(exportNotes(notes))
+      await copyFeedback(exportNotes(notes), '已复制反馈，可以粘贴给 AI')
       setPopup('')
-      say('已复制反馈，可以粘贴给 AI')
     } catch {
       close()
-      say('复制失败，请手动选择批注文字')
     }
   }
   useEffect(() => {
@@ -479,18 +553,27 @@ function App() {
         return
       }
       if ((e.target as Element)?.matches('input,textarea,select')) return
-      if (mod && e.key === 'k') {
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+        if (
+          e.defaultPrevented ||
+          e.isComposing ||
+          (e.target as HTMLElement)?.closest('[contenteditable],.xterm,.dock-work,.dock-header')
+        )
+          return
+        e.preventDefault()
+        if (!e.repeat) void openEditor()
+      } else if (mod && e.key === 'k') {
         e.preventDefault()
         openGit()
       } else if (mod && e.key === 'Enter') {
         e.preventDefault()
         accept()
-      } else if (mod && e.key === 'o') {
+      } else if (mod && !e.shiftKey && e.key === 'o') {
         e.preventDefault()
         add()
       } else if (mod && e.key === 'r') {
         e.preventDefault()
-        refresh(sources, true)
+        refresh(sources, true, true)
       } else if (!mod && (e.key === 'j' || e.key === 'k')) step(e.key === 'j' ? 1 : -1)
       else if (!mod && e.key === 'c') annotate('文件')
     }
@@ -507,7 +590,7 @@ function App() {
     update({ ...next, pinned: togglePin(next.pinned, project.source.root) })
     close()
     if (!project.pinned) list.current?.scrollTo({ top: 0 })
-    say((project.pinned ? '已取消置顶 · ' : '已置顶 · ') + name(project.repo.root))
+    say((project.pinned ? '已取消置顶 · ' : '已置顶 · ') + name(project.repo.root), 'success')
   }
   function openEntry(initial: GitEntry) {
     setEntry(initial)
@@ -563,8 +646,7 @@ function App() {
             className="icon"
             title="刷新 ⌘R"
             onClick={() => {
-              refresh(sources, true)
-              say('正在重新读取文件')
+              refresh(sources, true, true)
             }}
           >
             <RefreshCw size={16} className={checking ? 'spin' : ''} />
@@ -617,17 +699,30 @@ function App() {
               )}
             </label>
             <div className="filters">
-              {pillMap.map(([k, label, n]) => (
-                <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>
-                  {label} <b>{n}</b>
-                </button>
-              ))}
+              <label className="filter-choice">
+                <select aria-label="筛选变更文件" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                  {filters.map(([k, label, n]) => (
+                    <option key={k} value={k}>
+                      {label} {n}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} aria-hidden="true" />
+              </label>
+              <button
+                disabled={!projects.length}
+                title={allFolded ? '展开所有项目' : '收起所有项目'}
+                onClick={() => setFold(new Set(allFolded ? [] : projects.map(({ repo }) => repo.root)))}
+              >
+                <FoldIcon size={15} />
+                {allFolded ? '全部展开' : '全部收起'}
+              </button>
             </div>
           </div>
           <nav ref={list}>
             {projects.map((project) => {
               const { repo, source, index, pinned } = project
-              const collapsed = fold.includes(repo.root),
+              const collapsed = fold.has(repo.root),
                 group = groups[index]
               const pending = pendingByRepo.get(repo) ?? 0
               const pinLabel = pinned ? '取消置顶' : '置顶项目'
@@ -642,9 +737,13 @@ function App() {
                       }
                       {...menuTrigger(repo, menu)}
                       title={repo.root}
-                      onClick={() =>
-                        setFold(collapsed ? fold.filter((p) => p !== repo.root) : [...fold, repo.root])
-                      }
+                      aria-expanded={!collapsed}
+                      onClick={() => {
+                        const next = new Set(fold)
+                        if (collapsed) next.delete(repo.root)
+                        else next.add(repo.root)
+                        setFold(next)
+                      }}
                     >
                       {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                       <FolderGit2 size={16} />
@@ -671,6 +770,7 @@ function App() {
                       </button>
                     )}
                   </div>
+                  {!repo.error && !sample && <ProjectStatus repo={repo} />}
                   {!collapsed && (
                     <>
                       <div className="base">
@@ -690,27 +790,17 @@ function App() {
                         {sample ? (
                           <b>{repo.base}</b>
                         ) : (
-                          <select
-                            title={`选择比较基准，HEAD 只看未提交的改动 · 当前 ${repo.base || '默认'}`}
+                          <BasePicker
                             value={source.base}
-                            onChange={(e) =>
-                              changeSources(
-                                sources.map((s) =>
-                                  s.root === source.root ? { ...s, base: e.target.value } : s,
-                                ),
-                              )
-                            }
-                          >
-                            <option value="">自动 · {repo.base || '默认'}</option>
-                            <option value="HEAD">HEAD · 仅本地</option>
-                            {repo.refs
-                              .filter((b) => b !== 'HEAD')
-                              .map((b) => (
-                                <option key={b} value={b}>
-                                  {b}
-                                </option>
-                              ))}
-                          </select>
+                            base={repo.base}
+                            refs={repo.refs}
+                            onChange={(base) => {
+                              if (base !== source.base)
+                                changeSources(
+                                  sources.map((s) => (s.root === source.root ? { ...s, base } : s)),
+                                )
+                            }}
+                          />
                         )}
                       </div>
                       {repo.error ? (
@@ -808,7 +898,7 @@ function App() {
               </>
             )}
           </div>
-          <SidebarHandle pane="files" />
+          <ResizeHandle pane="files" />
         </aside>
         <main>
           {sample && (
@@ -843,6 +933,17 @@ function App() {
                 key={key}
                 focusNote={focusNote?.key === key ? focusNote : undefined}
                 item={cur}
+                launcher={
+                  sample
+                    ? undefined
+                    : {
+                        editor,
+                        opening,
+                        unavailable,
+                        openEditor,
+                        select: (next) => update({ ...live.current, editor: next }),
+                      }
+                }
                 mode={view === 'since' && detail?.bytes ? 'work' : view}
                 setMode={setMode}
                 detail={detail}
@@ -929,23 +1030,23 @@ function App() {
       {tool && (
         <ProjectDock
           request={tool}
+          projects={toolProjects}
+          switchProject={setTool}
           sources={sources}
           running={running.current}
           saved={() => saving}
           dismiss={() => setTool(undefined)}
           setNode={(root, node) => {
             const m = live.current
-            update({
-              ...m,
-              sources: m.sources.map((s) => (s.root === root ? { ...s, node: node || undefined } : s)),
-            })
+            update(
+              {
+                ...m,
+                sources: m.sources.map((s) => (s.root === root ? { ...s, node: node || undefined } : s)),
+              },
+              'Node 版本已更新，新会话生效',
+            )
           }}
         />
-      )}
-      {toast && !popup && (
-        <div role="status" className="toast">
-          {toast}
-        </div>
       )}
       {popup === 'help' && (
         <Modal title="怎样审阅 AI 的改动" close={close}>
@@ -958,7 +1059,7 @@ function App() {
             <b>2　逐个看改动</b>
             <p>
               U 是未跟踪，A 新增，M 修改，D 删除。点行号写批注，点「反馈给 AI」复制。⌘ ↵ 标记已审，J / K
-              切换文件，⌘ F 搜索。
+              切换文件，⌘ F 搜索。⌘ ⇧ O 用所选编辑器打开工作区文件，暂存视图也会打开磁盘版本。
             </p>
             <b>3　复审和提交</b>
             <p>
@@ -1068,7 +1169,7 @@ function App() {
         <GitPanel
           drafts={commitDrafts.current}
           commitAi={memory.commitAi}
-          setCommitAi={(commitAi) => update({ ...live.current, commitAi })}
+          setCommitAi={(commitAi) => update({ ...live.current, commitAi }, '模型设置已保存')}
           reviews={reviews}
           all={all}
           notes={notes}
@@ -1162,4 +1263,9 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <>
+    <ToastHost />
+    <App />
+  </>,
+)

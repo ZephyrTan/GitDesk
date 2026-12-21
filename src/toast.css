@@ -1,0 +1,71 @@
+.toast-stack {
+  position: fixed;
+  z-index: 1000;
+  inset: 12px 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 8px 9px 8px 15px;
+  border-radius: 12px;
+  color: #fff;
+  background: #203650;
+  box-shadow:
+    0 4px 10px #0e234425,
+    0 10px 28px #0e23442b;
+  font:
+    600 14px/1.5 -apple-system,
+    'PingFang SC',
+    sans-serif;
+}
+.toast-success {
+  background: #106344;
+}
+.toast-warning {
+  background: #854309;
+}
+.toast-error {
+  background: #a32937;
+}
+.toast > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.toast span {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.toast b {
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: #ffffff25;
+}
+.toast-stack .toast button {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  flex: none;
+  color: inherit;
+  justify-content: center;
+}
+.toast-stack .toast button:hover:not(:disabled) {
+  background: #ffffff26;
+  color: white;
+}
+.toast-stack .toast button:focus-visible {
+  outline-color: white;
+}

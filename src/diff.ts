@@ -51,3 +51,27 @@ export function makeRows(before: string, after: string, split: boolean, full: bo
     throw Error('单行或差异过长')
   return { rows, added, removed }
 }
+
+// A replacement is one blue block even in unified view, where the deletion
+// and insertion occupy successive rows. Keep folded context in the scale.
+export function changeMarks(rows: Row[]) {
+  const marks: { row: number; offset: number; length: number; kind: 'add' | 'remove' | 'edit' }[] = []
+  let offset = 0
+  for (let i = 0; i < rows.length;) {
+    if (!rows[i].changed) {
+      offset += rows[i++].gap || 1
+      continue
+    }
+    const row = i
+    let left = false,
+      right = false
+    while (i < rows.length && rows[i].changed) {
+      left ||= !!rows[i].left
+      right ||= !!rows[i].right
+      i++
+    }
+    marks.push({ row, offset, length: i - row, kind: left && right ? 'edit' : left ? 'remove' : 'add' })
+    offset += i - row
+  }
+  return { marks, total: offset }
+}

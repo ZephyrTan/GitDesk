@@ -1,59 +1,87 @@
-.branch-search,
-.branch-list button {
+.branch-combo {
+  position: relative;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
+}
+.branch-combo > svg {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
   color: var(--muted);
 }
-.branch-search,
-.branch-list {
-  border: 1px solid #d3dce9;
-  border-radius: 8px;
+.git-field .branch-combo input {
+  width: 100%;
+  padding-right: 30px;
 }
-.branch-search {
-  padding: 0 11px;
-  font-size: 12px;
-}
-.branch-search:focus-within {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 2px #e4edff;
-}
-.branch-search input {
-  height: 35px;
+.base .branch-combo {
   flex: 1;
+  min-width: 54px;
+}
+.base .branch-combo input {
+  width: 100%;
   min-width: 0;
   border: 0;
-  outline: none;
-  color: #172b42;
-  font-size: 13px;
+  border-radius: 4px;
   background: transparent;
-}
-.git-content > .branch-list {
-  flex: 1;
-  min-height: 112px;
-  overflow: auto;
-  padding: 4px;
-}
-.branch-list button {
-  text-align: left;
-  padding: 8px 10px;
-  width: 100%;
   color: #31588e;
+  text-overflow: ellipsis;
+  padding: 3px 15px 3px 2px;
+  font-weight: 500;
 }
-.branch-list button span {
+.base .branch-combo > svg {
+  right: 1px;
+}
+.base .branch-combo input:focus {
+  background: white;
+}
+.branch-popup {
+  position: fixed;
+  z-index: 50;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: white;
+  border: 1px solid #d3dce9;
+  border-radius: 9px;
+  box-shadow: 0 7px 24px #182f5024;
+  color: #172b42;
+  white-space: normal;
+  font-size: 13px;
+  font-weight: 400;
+}
+.branch-popup [role='option'],
+.branch-popup [role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  line-height: 1.5;
+}
+.branch-popup [role='option'] {
+  cursor: pointer;
+}
+.branch-popup [role='option'] span {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.branch-popup [role='option'][aria-selected='true'] {
+  color: #144cb5;
+  font-weight: 600;
+}
+.branch-popup [role='option']:is(:hover, [data-active='true']) {
+  background: #e4edff;
+}
+.branch-popup small,
+.branch-popup [role='status'] {
+  color: var(--muted);
+  font-size: 12px;
+}
+.git-revision .commit-author {
+  max-width: 23%;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #172b42;
-  font:
-    12px/1.65 Menlo,
-    monospace;
-}
-.branch-list button:hover:not(:disabled),
-.branch-list button:focus-visible {
-  background: #edf4ff;
-}
-.branch-list button.branch-more {
-  justify-content: center;
-  color: #174caf;
+  color: #40516a;
 }

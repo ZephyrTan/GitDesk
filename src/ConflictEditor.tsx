@@ -21,6 +21,7 @@ import {
 } from './conflicts'
 import { ConflictFeedback } from './ConflictFeedback'
 import type { MergeContext } from './feedbackText'
+import { ResizeHandle } from './ResizeHandle'
 import { AiWriter } from './AiWriter'
 import './resolve.css'
 
@@ -322,6 +323,8 @@ export function ConflictEditor({
             </div>
           </div>
           {side('theirs')}
+          <ResizeHandle pane="ours" />
+          <ResizeHandle pane="theirs" />
         </div>
       )}
       {error && (

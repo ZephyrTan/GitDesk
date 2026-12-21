@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { ResizeHandle } from './ResizeHandle'
 import { Play, Search } from 'lucide-react'
 import { findScripts, scriptSteps, type Tools } from './projectTools'
 
@@ -15,6 +16,7 @@ export function ScriptList({ tools, disabled, node, run }: Props) {
   return (
     <div className="script-browser">
       <div className="script-nav">
+        <ResizeHandle pane="scripts" />
         <label>
           <Search size={14} />
           <input

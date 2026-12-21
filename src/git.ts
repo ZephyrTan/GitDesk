@@ -1,7 +1,7 @@
 import { sampleConflict, type Conflict, type Resolution } from './conflicts.ts'
 import type { Item, Note, Review } from './model'
 
-export type Revision = { id: string; subject: string; date: string }
+export type Revision = { author?: string; id: string; subject: string; date: string }
 export type Info = {
   head: string
   branch: string
@@ -19,7 +19,13 @@ export function mrDraft(info: Info | undefined, edits: Partial<MrDraft>): MrDraf
     current && current.id === info?.head ? current.subject.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : ''
   return { target: 'prod', title, description: '', ...edits }
 }
-export type Choice = { path: string; version: string; stageVersion: string }
+export type BlockSelection = { token: string; ids: number[]; total: number }
+export type Choice = {
+  path: string
+  version: string
+  stageVersion: string
+  blocks?: Pick<BlockSelection, 'ids' | 'token'>
+}
 export type GitEntry = { path: string; mode: 'commit' | 'push' | 'mr' | 'branches'; file?: string }
 export const candidateId = ({ key, file }: Item) => JSON.stringify([key, file.version, file.stageVersion])
 export type Action =
@@ -42,6 +48,15 @@ export type Plan = {
   protect: boolean
   conflicts?: Conflict[]
   token: string
+}
+// MR approval is a click on the previewed destination. Direct Git writes
+// on protected branches still require the user to type the current branch.
+export function confirmationFor(action: Action, plan: Plan, typed: string): string | null {
+  if (plan.blocked) return null
+  if (action.kind === 'mergeRequest') {
+    return plan.target && plan.target === action.target && plan.target !== plan.branch ? plan.target : null
+  }
+  return !plan.protect || typed === plan.branch ? typed : null
 }
 export type Candidate = { item: Item; hasNote: boolean; reason: string; label: string; id: string }
 export const names = {
@@ -84,10 +99,18 @@ export function candidates(entries: Item[], root: string, notes: Note[]): Candid
       }
     })
 }
-export function selectedFiles(choices: Candidate[], selected: Set<string>) {
+export function selectedFiles(
+  choices: Candidate[],
+  selected: Set<string>,
+  parts?: Map<string, BlockSelection>,
+): Choice[] {
   return choices
     .filter((x) => !x.reason && selected.has(x.id))
-    .map(({ item: { file: f } }) => ({ path: f.path, version: f.version, stageVersion: f.stageVersion }))
+    .map(({ id, item: { file: f } }) => {
+      const part = parts?.get(id)
+      const pick = { path: f.path, version: f.version, stageVersion: f.stageVersion }
+      return part ? { ...pick, blocks: { token: part.token, ids: part.ids } } : pick
+    })
 }
 export function mockInfo(repo: Review): Info {
   return {
@@ -103,8 +126,8 @@ export function mockInfo(repo: Review): Info {
     remotes: ['origin'],
     busy: false,
     history: [
-      { subject: '增加订单金额的折扣边界测试', id: '4b15e92d70', date: '示例' },
-      { subject: '调整结算逻辑', id: '63fc21e134', date: '示例' },
+      { subject: '增加订单金额的折扣边界测试', id: '4b15e92d70', author: '小林', date: '示例' },
+      { subject: '调整结算逻辑', id: '63fc21e134', author: '小陈', date: '示例' },
     ],
   }
 }
@@ -215,7 +238,7 @@ export function switchChoices({ refs, branch, remotes }: Info): SwitchChoice[] {
   return choices
 }
 
-export function matchingBranches(choices: SwitchChoice[], query: string) {
+export function matchingBranches<T extends { label: string }>(choices: T[], query: string) {
   const q = query.trim().toLowerCase()
   return q ? choices.filter((c) => c.label.toLowerCase().includes(q)) : choices
 }

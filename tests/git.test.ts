@@ -4,6 +4,7 @@ import { demo } from '../src/demo.ts'
 import {
   bulkEligible,
   mrDraft,
+  confirmationFor,
   candidateId,
   candidates,
   selectedFiles,
@@ -144,13 +145,19 @@ test('branch search preserves the chosen remote and reuses same-name local branc
   const choices = switchChoices(info)
   assert.equal(choices.length, 6)
   const main = matchingBranches(choices, '  Origin/MAIN ')
-  assert.deepEqual(main.map((r) => r.source), ['refs/heads/main'])
+  assert.deepEqual(
+    main.map((r) => r.source),
+    ['refs/heads/main'],
+  )
   const delivery = matchingBranches(choices, 'delivery')
-  assert.deepEqual(delivery.map((r) => r.source), [
-    'refs/remotes/origin/feature/delivery',
-    'refs/heads/origin/feature/delivery',
-    'refs/remotes/backup/feature/delivery',
-  ])
+  assert.deepEqual(
+    delivery.map((r) => r.source),
+    [
+      'refs/remotes/origin/feature/delivery',
+      'refs/heads/origin/feature/delivery',
+      'refs/remotes/backup/feature/delivery',
+    ],
+  )
   const plan = mockPlan(info, { kind: 'switch', source: delivery[2].source })
   assert.equal(plan.target, 'feature/delivery')
   assert.match(plan.summary, /跟踪 backup\/feature\/delivery/)
@@ -163,4 +170,39 @@ test('search covers every branch before the first page is rendered', () => {
   const choices = switchChoices(info)
   assert.equal(matchingBranches(choices, '').length, 4000)
   assert.equal(matchingBranches(choices, 'topic/3999')[0].source, info.refs.at(-1))
+})
+
+test('partial choices are bound to one file version and never forward code to Git', () => {
+  const { reviews } = demo(0)
+  const list = candidates(items(reviews, {}), reviews[0].root, [])
+  const first = list[0].id
+  const ids = new Set([first, list[1].id])
+  const selection = new Map([[first, { ids: [0, 2], total: 4, token: 'fixture' }]])
+  const picks = selectedFiles(list, ids, selection)
+  assert.deepEqual(picks[0].blocks, { ids: [0, 2], token: 'fixture' })
+  assert.equal(picks[1].blocks, undefined)
+  assert.equal(selectedFiles(list, new Set(), selection).length, 0)
+  list[0].item.file.version = 'updated'
+  assert.deepEqual(selectedFiles(candidates(items(reviews, {}), reviews[0].root, []), ids, selection), [
+    picks[1],
+  ])
+})
+
+test('MR confirms the exact preview target without retyping, other protected writes still require a branch', () => {
+  const info = mockInfo(demo(0).reviews[0])
+  const action = {
+    kind: 'mergeRequest',
+    remote: 'origin',
+    target: 'pre',
+    title: '示例',
+    description: '',
+  } as const
+  const plan = { ...mockPlan(info, action), protect: true, blocked: '' }
+  assert.equal(confirmationFor(action, plan, ''), 'pre')
+  assert.equal(confirmationFor({ ...action, target: 'prod' }, plan, ''), null)
+  assert.equal(confirmationFor(action, { ...plan, blocked: '已有 MR' }, ''), null)
+  const push = { kind: 'push', remote: 'origin' } as const
+  assert.equal(confirmationFor(push, plan, ''), null)
+  assert.equal(confirmationFor(push, plan, plan.branch), plan.branch)
+  assert.equal(confirmationFor({ kind: 'merge', source: 'feature' }, plan, 'pre'), null)
 })
