@@ -1,0 +1,345 @@
+.git-panel.resolving {
+  width: min(1540px, 97vw);
+  height: min(1020px, 95vh);
+  max-width: calc(100vw - 26px);
+  max-height: calc(100vh - 26px);
+  border-radius: 13px;
+}
+.git-panel header.rc-top select {
+  max-width: min(54vw, 810px);
+  width: 44%;
+  font-family: Menlo, monospace;
+}
+.rc-count {
+  font-weight: 550;
+  color: #24559e;
+  font-variant-numeric: tabular-nums;
+}
+.rc-tools,
+.rc-line,
+.rc-head,
+.rc-base,
+.ai-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rc-tools {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--pale);
+}
+.rc-rule {
+  border-left: 1px solid #cdd8e4;
+  height: 17px;
+}
+.rc-tools button,
+.rc-line button,
+.ai-trigger {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 7px 10px;
+  gap: 5px;
+  color: #284366;
+}
+.rc-tools button[aria-pressed='true'],
+.rc-line button,
+.ai-trigger {
+  background: #e9f1ff;
+  color: #174caf;
+}
+.rc-tools b {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.rc-base {
+  max-height: 20vh;
+  overflow: auto;
+  background: #f3f6fb;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+  gap: 28px;
+  align-items: start;
+}
+.rc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.rc-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.rc-side + .rc-side {
+  border-left: 1px solid var(--line);
+}
+.rc-head {
+  padding: 11px 16px 9px;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.rc-head code,
+.rc-head span {
+  font-size: 12px;
+  color: #4c5f78;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rc-head .rc-ok {
+  color: #126644;
+}
+.rc-line {
+  min-height: 39px;
+  padding: 0 14px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.rc-side.ours .rc-line {
+  justify-content: end;
+}
+.rc-side.result .rc-line {
+  justify-content: center;
+}
+.rc-side.result .rc-head {
+  color: var(--blue);
+}
+.rc-body,
+.rc-whole {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 14px 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.rc-grid pre,
+.rc-whole pre,
+.rc-base pre,
+.rc-grid textarea,
+.ai-diff {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  font:
+    13px/1.7 Menlo,
+    monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.rc-body pre,
+.rc-whole pre {
+  padding: 9px 16px;
+}
+.rc-grid .rc-context {
+  color: #56697e;
+  padding-block: 6px;
+}
+.rc-grid .rc-change {
+  font-size: 13px;
+}
+.rc-side.ours .rc-change {
+  background: #e9f3ff;
+  border-left: 3px solid #487fd2;
+}
+.rc-side.theirs .rc-change {
+  background: #e2f6ee;
+  border-left: 3px solid #2e9367;
+}
+.rc-side.theirs .rc-line button {
+  color: #11603e;
+  background: #e1f5eb;
+}
+.rc-grid textarea {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 0 8px;
+  padding: 9px 10px;
+  resize: vertical;
+  border-color: #94b8ee;
+  border-radius: 6px;
+  color: #192738;
+  background: #fbfdff;
+}
+.rc-grid em,
+.rc-deleted,
+.rc-body strong {
+  color: #91440d;
+  font:
+    500 13px -apple-system,
+    sans-serif;
+}
+.rc-deleted,
+.rc-body strong {
+  padding: 16px;
+}
+.rc-base strong {
+  white-space: nowrap;
+}
+.rc-whole {
+  padding: 10px 15px;
+}
+.resolving .git-message,
+.rc-change {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.resolving .git-content {
+  width: min(850px, 100%);
+  margin: 0 auto;
+}
+.ai-heading {
+  justify-content: space-between;
+  font-weight: 550;
+}
+.ai-trigger {
+  min-height: 27px;
+  padding: 5px 9px;
+}
+.ai-notice {
+  font-size: 12px;
+  font-weight: 400;
+  color: #36614a;
+}
+.ai-notice.stale {
+  color: #944500;
+}
+.ai-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(690px, 86vw);
+  max-height: 85vh;
+}
+.ai-sheet::backdrop {
+  background: #1224456b;
+}
+.ai-sheet article {
+  max-height: none;
+  min-height: 0;
+  padding-top: 12px;
+}
+.ai-diff {
+  padding: 12px;
+  border-radius: 8px;
+  background: #f3f6fa;
+  color: #253e60;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ai-sheet .hint {
+  font-size: 12px;
+  white-space: normal;
+}
+.ai-sheet footer,
+.ai-sheet header {
+  flex-shrink: 0;
+}
+.ai-sheet .git-error {
+  margin: 10px 0;
+}
+@media (max-width: 1100px) {
+  .rc-grid textarea,
+  .rc-grid pre,
+  .rc-grid .rc-change {
+    font-size: 12px;
+  }
+  .rc-body pre {
+    padding: 8px 11px;
+  }
+}
+@media (max-height: 700px) {
+  .rc-body {
+    padding: 3px 0;
+  }
+  .git-panel.resolving footer {
+    padding: 8px 14px;
+  }
+  .rc-tools {
+    padding: 5px 12px;
+  }
+}
+.rc-summary summary {
+  cursor: pointer;
+  color: #174caf;
+  overflow-wrap: anywhere;
+}
+.rc-summary pre {
+  margin-top: 10px;
+}
+.ai-trigger:disabled {
+  opacity: 1;
+  color: #576982;
+  background: #eef2f8;
+}
+.ai-scope {
+  margin-left: auto;
+  font-weight: 400;
+}
+.rc-change,
+.rc-grid textarea {
+  min-height: calc(1.7em * var(--rc-lines) + 20px);
+}
+.rc-grid .rc-context:empty {
+  padding: 0;
+}
+.rc-grid textarea:focus {
+  min-height: max(100px, calc(1.7em * var(--rc-lines) + 20px));
+}
+.rc-tools .ai-trigger {
+  color: #164eac;
+  border: 1px solid #cfdefa;
+}
+.rc-reason {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 10px 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  background: #f1f6ff;
+  border-bottom: 1px solid #d9e5f8;
+  color: #214169;
+  overflow: auto;
+  max-height: 14vh;
+  overflow-wrap: anywhere;
+  flex: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.rc-reason b {
+  color: #174caf;
+  white-space: nowrap;
+}
+.ai-sheet .ai-diff {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rc-head .rc-ai-status,
+.ai-section {
+  color: #164ca8;
+  font-weight: 600;
+}
+.rc-line .rc-ai-confirm {
+  background: #215edb;
+  color: #fff;
+}
+.rc-line .rc-ai-confirm:hover:not(:disabled) {
+  background: #134ec5;
+}
+
+.feedback-sheet header,
+.feedback-sheet footer {
+  gap: 10px;
+}
+.feedback-sheet .git-error {
+  flex: none;
+  margin: 0 20px 10px;
+  border-radius: 8px;
+}
+.feedback-sheet article .git-error {
+  margin-inline: 0;
+}
+.feedback-sheet .ai-diff {
+  cursor: text;
+}

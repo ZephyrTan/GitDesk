@@ -1,0 +1,93 @@
+.byte-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.byte-tools select,
+.byte-tools input {
+  background: white;
+  color: #26374f;
+  height: 27px;
+  border: 1px solid #c9d2df;
+  border-radius: 6px;
+  max-width: 170px;
+  padding: 0 5px;
+}
+.byte-tools input {
+  width: 65px;
+  text-align: center;
+}
+.byte-tools button {
+  color: var(--blue);
+  padding: 5px 6px;
+}
+.byte-tools form {
+  white-space: nowrap;
+}
+.byte-pair > div {
+  text-align: center;
+  padding: 12px 8px;
+}
+.byte-pair > div + div,
+.raw-pair pre + pre {
+  border-top: 1px solid var(--line);
+}
+.row.byte-pair > div + div,
+.row.raw-pair pre + pre,
+.page-text .row > :nth-child(2) {
+  border-left: 1px solid var(--line);
+  border-top: 0;
+}
+.byte-pair img {
+  max-width: 100%;
+  height: auto;
+}
+.hex-line {
+  white-space: pre;
+  display: flex;
+  align-items: baseline;
+  text-align: left;
+  font:
+    12px/22px 'SF Mono',
+    Menlo,
+    monospace;
+}
+.hex-line span {
+  color: var(--muted);
+  margin-right: 1.5ch;
+}
+.hex-line code {
+  min-width: 25ch;
+  font: inherit;
+}
+.hex-line b {
+  font-weight: 650;
+}
+@media (max-width: 1100px) {
+  .hex-line {
+    font-size: 11px;
+  }
+}
+.raw-pair pre,
+.page-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  min-width: 0;
+  padding: 0 12px;
+  font: inherit;
+}
+.raw-pair pre {
+  padding: 12px;
+}
+.local-review {
+  white-space: nowrap;
+  font-size: 12px;
+  color: #865300;
+}

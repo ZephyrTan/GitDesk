@@ -1,0 +1,73 @@
+.model-button {
+  padding: 5px 8px;
+  gap: 5px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: #34537a;
+  max-width: 180px;
+}
+.model-button span {
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.git-panel .model-editor {
+  width: min(500px, 90vw);
+  max-height: 91vh;
+  overflow: hidden;
+}
+.model-editor form {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+}
+.git-panel .model-editor header {
+  justify-content: space-between;
+  height: 55px;
+}
+.model-editor article {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  font-weight: 400;
+  padding: 16px 21px;
+}
+.model-editor .git-field {
+  gap: 4px;
+}
+.model-editor small {
+  font-weight: 400;
+  line-height: 1.55;
+}
+.model-editor footer {
+  justify-content: flex-end;
+  min-height: 58px;
+}
+.ai-heading .ai-scope,
+.ai-heading .ai-notice {
+  min-width: 0;
+}
+.ai-heading label {
+  white-space: nowrap;
+}
+.ai-heading .model-button {
+  flex-shrink: 0;
+}
+.ai-heading .ai-notice {
+  margin-left: auto;
+}
+.ai-destination {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #254a85;
+  padding: 8px 10px;
+  background: var(--pale);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  margin-bottom: 10px;
+}

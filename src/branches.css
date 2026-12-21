@@ -1,0 +1,59 @@
+.branch-search,
+.branch-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+}
+.branch-search,
+.branch-list {
+  border: 1px solid #d3dce9;
+  border-radius: 8px;
+}
+.branch-search {
+  padding: 0 11px;
+  font-size: 12px;
+}
+.branch-search:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px #e4edff;
+}
+.branch-search input {
+  height: 35px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  color: #172b42;
+  font-size: 13px;
+  background: transparent;
+}
+.git-content > .branch-list {
+  flex: 1;
+  min-height: 112px;
+  overflow: auto;
+  padding: 4px;
+}
+.branch-list button {
+  text-align: left;
+  padding: 8px 10px;
+  width: 100%;
+  color: #31588e;
+}
+.branch-list button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #172b42;
+  font:
+    12px/1.65 Menlo,
+    monospace;
+}
+.branch-list button:hover:not(:disabled),
+.branch-list button:focus-visible {
+  background: #edf4ff;
+}
+.branch-list button.branch-more {
+  justify-content: center;
+  color: #174caf;
+}

@@ -1,0 +1,33 @@
+.body > aside,
+.git-layout > .git-tabs {
+  position: relative;
+  width: max-content;
+  max-width: var(--pane-max);
+  min-width: var(--pane-min);
+}
+.shell aside:not(.manual-width) {
+  min-width: min(var(--pane-max), clamp(292px, 23vw, 350px));
+}
+.git-layout .git-tabs:not(.manual-width) {
+  min-width: clamp(148px, 12vw, 182px);
+}
+.sidebar-handle {
+  position: absolute;
+  inset: 0 -5px 0 auto;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.sidebar-handle::after {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  border-radius: 2px;
+}
+.sidebar-handle:is(:hover, :active, :focus-visible)::after {
+  background: var(--blue);
+}
+.sidebar-handle:focus-visible {
+  outline-offset: -3px;
+}

@@ -1,0 +1,64 @@
+.tree-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding-right: 8px;
+}
+.tree-folder button {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  min-height: 32px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #334760;
+  text-align: left;
+}
+.tree-folder svg {
+  color: var(--muted);
+}
+.tree-folder strong {
+  flex: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-folder small {
+  font-size: 11px;
+  white-space: nowrap;
+  padding-right: 4px;
+}
+.git-files .tree-folder {
+  background: var(--pale);
+  border-bottom: 1px solid var(--line);
+  min-height: 35px;
+}
+.git-files .tree-folder input {
+  margin: 0;
+  height: 15px;
+  width: 15px;
+  cursor: pointer;
+  accent-color: var(--blue);
+  flex: none;
+}
+.git-files .tree-folder input:disabled {
+  cursor: default;
+}
+.git-files .tree-folder button {
+  font-size: 13px;
+}
+.git-files .tree-folder small {
+  font-size: 12px;
+}
+nav .file.tree-leaf {
+  min-height: 36px;
+  margin: 0;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  gap: 7px;
+}
+.tree-leaf .fileText small:empty {
+  display: none;
+}
