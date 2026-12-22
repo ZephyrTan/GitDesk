@@ -2,14 +2,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-height: var(--tree-row);
   padding-right: 8px;
 }
 .tree-folder button {
   flex: 1;
   min-width: 0;
   gap: 6px;
-  min-height: 32px;
+  min-height: var(--tree-row);
   border-radius: 6px;
   font-size: 12px;
   color: #334760;
@@ -33,7 +33,7 @@
 .git-files .tree-folder {
   background: var(--pale);
   border-bottom: 1px solid var(--line);
-  min-height: 35px;
+  min-height: 30px;
 }
 .git-files .tree-folder input {
   margin: 0;
@@ -53,10 +53,10 @@
   font-size: 12px;
 }
 nav .file.tree-leaf {
-  min-height: 36px;
+  min-height: 30px;
   margin: 0;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: 4px;
+  padding-bottom: 4px;
   gap: 7px;
 }
 .tree-leaf .fileText small:empty {

@@ -19,7 +19,7 @@
     0 24px 78px #14274333,
     0 4px 14px #14274312;
   width: min(850px, 94vw);
-  height: min(600px, 91vh);
+  height: min(552px, 91vh);
   max-height: calc(100vh - 36px);
   overflow: hidden;
 }
@@ -27,8 +27,13 @@
   display: flex;
   flex-direction: column;
 }
-.git-panel header {
-  height: 62px;
+.git-panel > header,
+.git-panel > footer {
+  min-height: 50px;
+  padding: 8px 16px;
+}
+.git-panel > header {
+  height: 52px;
   gap: 10px;
   justify-content: flex-start;
   background: white;
@@ -68,10 +73,9 @@
     12px Menlo,
     monospace;
 }
-.git-panel footer {
+.git-panel > footer {
   background: #fafbfe;
-  gap: 10px;
-  min-height: 65px;
+  gap: 8px;
 }
 .git-layout {
   display: flex;
@@ -84,14 +88,14 @@
   gap: 4px;
   background: var(--pale);
   border-right: 1px solid var(--line);
-  padding: 15px 11px;
+  padding: 10px 8px;
   flex: none;
 }
 .git-tabs button {
   position: relative;
   border-radius: 9px;
-  padding: 11px 13px;
-  gap: 11px;
+  padding: 8px 11px;
+  gap: 9px;
   justify-content: flex-start;
   font-size: 13px;
   color: #41526a;
@@ -118,8 +122,8 @@
   flex-direction: column;
   overflow: auto;
   min-height: 0;
-  padding: 21px 24px;
-  gap: 16px;
+  padding: 14px 18px;
+  gap: 12px;
   flex: 1;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -140,7 +144,7 @@
   font-size: 12px;
   color: var(--blue);
   font-weight: 600;
-  margin-bottom: -9px;
+  margin-bottom: -5px;
 }
 .git-heading,
 .git-file,
@@ -170,7 +174,7 @@
 }
 .git-file {
   padding: 0 10px 0 12px;
-  min-height: 43px;
+  min-height: 34px;
   border-bottom: 1px solid #eaf0f7;
 }
 .git-file:last-child {
@@ -186,7 +190,7 @@
   min-width: 0;
   gap: 10px;
   cursor: pointer;
-  padding: 10px 0;
+  padding: 6px 0;
 }
 .git-file input {
   height: 15px;
@@ -246,7 +250,7 @@
   border-radius: 8px;
 }
 .git-content.commit-body {
-  gap: 12px;
+  gap: 8px;
 }
 .git-empty {
   min-height: 105px;
@@ -350,21 +354,9 @@
   width: fit-content;
 }
 @media (max-height: 700px) {
-  .git-content {
-    padding: 14px 18px;
-    gap: 12px;
-  }
-  .git-content.commit-body {
-    gap: 8px;
-  }
   .git-field textarea {
     min-height: 60px;
     height: 65px;
-  }
-  .git-panel header,
-  .git-panel footer {
-    min-height: 52px;
-    height: 54px;
   }
   .git-tabs {
     gap: 1px;
@@ -487,7 +479,14 @@
 .mr-form .git-field {
   min-width: 0;
 }
-.mr-form .git-field textarea {
+/* Share spare vertical space with the description, without moving the dialog
+   when switching tabs. Let warnings and instructions keep their natural size. */
+.mr-form > label:has(textarea:not([style])) {
+  flex: 1 1 auto;
+  min-height: 94px;
+}
+.mr-form .git-field textarea:not([style]) {
+  flex: 1 1 auto;
   height: 86px;
 }
 .mr-message {
@@ -510,8 +509,8 @@
   .git-content.mr-form {
     gap: 9px;
   }
-  .mr-form .git-field textarea {
-    height: 64px;
+  .mr-form > label:has(textarea:not([style])) {
+    min-height: 88px;
   }
 }
 .repoName.menu-active {

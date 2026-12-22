@@ -24,8 +24,8 @@
   gap: 7px;
 }
 .dock-header {
-  padding: 6px 12px;
-  min-height: 42px;
+  padding: 4px 10px;
+  min-height: 38px;
   background: var(--pale);
   border-bottom: 1px solid var(--line);
 }
@@ -43,6 +43,9 @@
   min-width: 115px;
   font-weight: 600;
   text-overflow: ellipsis;
+}
+.dock-header label {
+  margin-inline: 5px;
 }
 .dock-header label,
 .dock-header small {
@@ -78,7 +81,9 @@
   padding: 0 8px;
 }
 @media (max-width: 1060px) {
-  .dock-header,
+  .dock-header {
+    gap: 6px;
+  }
   .dock-header label {
     gap: 4px;
   }
@@ -156,7 +161,7 @@
   position: absolute;
   inset: 0;
   background: var(--workspace-bg);
-  padding: 8px 10px 4px;
+  padding: 5px 10px 3px;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -197,8 +202,8 @@
 .script-preview {
   display: flex;
   flex-direction: column;
-  padding: 8px 12px;
-  gap: 6px;
+  padding: 6px 10px;
+  gap: 5px;
 }
 .script-nav {
   flex: none;
@@ -242,7 +247,7 @@
   overflow-wrap: anywhere;
 }
 .command-lines pre {
-  margin: 2px 0 8px;
+  margin: 2px 0 5px;
   padding: 6px 9px;
   border-radius: 6px;
   white-space: pre-wrap;

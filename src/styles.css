@@ -5,6 +5,9 @@
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   color: #192738;
   --workspace-bg: #fff;
+  --bar-height: 48px;
+  --pane-inset: 14px;
+  --tree-row: 28px;
   background: var(--workspace-bg);
   font-size: 13px;
   --blue: #215edb;
@@ -159,14 +162,14 @@ footer {
 }
 .topbar {
   border-bottom: 1px solid var(--line);
-  height: 60px;
+  height: var(--bar-height);
   background: var(--workspace-bg);
 }
 .brand {
   height: 100%;
   background: var(--workspace-bg);
   gap: 10px;
-  padding: 0 20px;
+  padding: 0 var(--pane-inset);
   font-size: 19px;
   font-weight: 690;
   letter-spacing: -0.6px;
@@ -193,7 +196,7 @@ footer {
   border-radius: 5px;
 }
 .topActions {
-  padding: 0 20px;
+  padding: 0 var(--pane-inset);
   gap: 10px;
   flex: 1;
 }
@@ -271,11 +274,11 @@ button.primary:hover:not(:disabled) {
   border-radius: 4px;
 }
 .asideTop {
-  padding: 17px 16px 0;
+  padding: 10px var(--pane-inset) 0;
 }
 .title {
   justify-content: space-between;
-  margin: 0 1px 14px;
+  margin: 0 1px 8px;
 }
 .add,
 .more,
@@ -296,7 +299,7 @@ button.primary:hover:not(:disabled) {
   padding: 0 10px;
   border-radius: 8px;
   color: var(--muted);
-  height: 34px;
+  height: 30px;
 }
 .search:focus-within {
   box-shadow: 0 0 0 3px #215edb14;
@@ -314,7 +317,7 @@ button.primary:hover:not(:disabled) {
 }
 .filters {
   justify-content: space-between;
-  margin: 7px -5px 6px;
+  margin: 4px -5px;
   gap: 8px;
   font-size: 12px;
 }
@@ -356,11 +359,11 @@ nav {
   padding: 0 10px 10px;
 }
 section {
-  padding: 14px 0 6px;
+  padding: 8px 0 4px;
 }
 section + section {
   border-top: 1px solid var(--line);
-  margin-top: 8px;
+  margin-top: 4px;
 }
 .repo {
   height: 24px;
@@ -403,7 +406,7 @@ section + section {
 .base {
   font-size: 11px;
   gap: 6px;
-  padding: 3px 8px 8px 21px;
+  padding: 1px 8px 3px 21px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -458,8 +461,9 @@ section + section {
 }
 .fileText {
   flex: 1;
-  display: grid;
-  gap: 3px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 .fileText strong {
@@ -468,6 +472,7 @@ section + section {
   font-weight: 530;
 }
 .fileText small {
+  flex: none;
   font-size: 11px;
   font-weight: 400;
 }
@@ -518,11 +523,11 @@ section + section {
   padding-left: 26px;
 }
 .asideBottom {
-  min-height: 61px;
+  min-height: var(--bar-height);
   font-size: 12px;
   gap: 6px;
   border-top: 1px solid var(--line);
-  padding: 0 18px;
+  padding: 0 var(--pane-inset);
   color: var(--muted);
 }
 .asideBottom button {
@@ -530,8 +535,8 @@ section + section {
   padding: 5px;
 }
 .instruction {
-  padding: 0 20px;
-  height: 37px;
+  padding: 0 var(--pane-inset);
+  height: 32px;
   background: #eff5ff;
   color: #405c87;
   font-size: 12px;
@@ -584,9 +589,9 @@ section + section {
   }
 }
 .fileTop {
-  padding: 0 20px;
-  min-height: 57px;
-  gap: 10px;
+  padding: 0 var(--pane-inset);
+  min-height: 44px;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
 }
 .path {
@@ -643,7 +648,7 @@ section + section {
 }
 .sourceTabs {
   gap: 8px;
-  padding: 6px 20px;
+  padding: 4px var(--pane-inset);
   border-bottom: 1px solid var(--line);
 }
 .sourceTabs button {
@@ -665,7 +670,7 @@ section + section {
 .legends {
   background: #f8fafc;
   border-bottom: 1px solid var(--line);
-  height: 34px;
+  height: 28px;
   font-size: 12px;
   color: #52617a;
   overflow: hidden;
@@ -673,7 +678,7 @@ section + section {
 .legends > span {
   flex: 1;
   text-align: left;
-  padding: 0 20px;
+  padding: 0 var(--pane-inset);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -819,9 +824,9 @@ section + section {
   text-align: center;
 }
 .bottom {
-  height: 61px;
+  height: var(--bar-height);
   border-top: 1px solid var(--line);
-  padding: 0 20px;
+  padding: 0 var(--pane-inset);
   gap: 10px;
 }
 .bottom > span {
@@ -971,8 +976,8 @@ textarea {
   .instruction {
     padding: 0 12px;
   }
-  .topbar {
-    height: 53px;
+  :root {
+    --pane-inset: 12px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
