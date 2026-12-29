@@ -17,7 +17,13 @@ export function fileTree<T>(
   entries: T[],
   pathOf: (value: T) => string,
   ready: (value: T) => boolean,
+  flat = false,
 ): Tree<T> {
+  if (flat)
+    return {
+      files: entries,
+      rows: entries.map((value) => ({ kind: 'file', value, path: pathOf(value), depth: 0 })),
+    }
   const root: Branch<T> = { path: '', children: new Map() }
   for (const value of entries) {
     const path = pathOf(value),
@@ -81,4 +87,15 @@ export function reveal(fold: Set<string>, path: string) {
   const result = new Set(fold)
   for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) result.delete(path.slice(0, i))
   return result.size === fold.size ? fold : result
+}
+
+// The tree may be one of several in a single scrolling sidebar. Keep the
+// actual scroller's coordinates, even when the tree starts below the viewport.
+export function rowWindow(count: number, top: number, height: number, row: number, minimum: number) {
+  if (count <= minimum) return { start: 0, end: count }
+  const visible = Math.ceil(height / row) + 1
+  const capacity = Math.max(minimum, visible + 24)
+  const first = Math.floor(-top / row) - Math.floor((capacity - visible) / 2)
+  const start = Math.max(0, Math.min(first, count - capacity))
+  return { start, end: Math.min(count, start + capacity) }
 }

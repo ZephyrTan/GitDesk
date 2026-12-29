@@ -1,0 +1,60 @@
+.title .clone-entry {
+  margin: 0 5px 0 auto;
+  gap: 4px;
+}
+.clone-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 15px 20px;
+}
+.clone-body input {
+  width: 100%;
+}
+.clone-parent {
+  justify-content: flex-start;
+  min-width: 0;
+  font-weight: 400;
+}
+.clone-parent bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.clone-parent svg,
+.clone-parent span {
+  color: var(--accent-text);
+}
+.clone-parent span {
+  margin-left: auto;
+}
+.clone-target {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--pale);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.clone-target span {
+  flex: none;
+  color: var(--muted);
+}
+.clone-target bdi {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+}
+.clone-alert {
+  color: var(--negative, #ac243a);
+}
+.clone-actions,
+.clone-actions .hint {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.clone-actions .hint {
+  margin: 0 auto 0 0;
+}

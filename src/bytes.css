@@ -13,10 +13,10 @@
 }
 .byte-tools select,
 .byte-tools input {
-  background: white;
-  color: #26374f;
+  background: var(--workspace-bg);
+  color: var(--text-strong, #26374f);
   height: 27px;
-  border: 1px solid #c9d2df;
+  border: 1px solid var(--stroke, #c9d2df);
   border-radius: 6px;
   max-width: 170px;
   padding: 0 5px;
@@ -93,5 +93,5 @@
 .local-review {
   white-space: nowrap;
   font-size: 12px;
-  color: #865300;
+  color: var(--caution, #865300);
 }

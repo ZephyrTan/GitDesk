@@ -22,6 +22,7 @@ import {
 import { ConflictFeedback } from './ConflictFeedback'
 import type { MergeContext } from './feedbackText'
 import { ResizeHandle } from './ResizeHandle'
+import { pushSides } from './git'
 import { AiWriter } from './AiWriter'
 import './resolve.css'
 
@@ -103,12 +104,12 @@ export function ConflictEditor({
   function side(which: 'ours' | 'theirs') {
     const left = which === 'ours'
     const raw = block[which]
-    const title = left ? branch : source
+    const title = left ? (context.push ? pushSides(context.push).left : branch) : source
     const label = raw === null ? '接受删除' : left ? '采用左侧' : '采用右侧'
     return (
       <div className={'rc-side ' + which}>
         <div className="rc-head">
-          <b>{left ? '当前分支' : '来源分支'}</b>
+          <b>{left ? (context.push ? '合入目标' : '当前分支') : '来源分支'}</b>
           <code title={title}>{title}</code>
         </div>
         <div className="rc-line">
@@ -213,6 +214,7 @@ export function ConflictEditor({
             branch,
             action: {
               kind: 'suggest',
+              push: context.push,
               source: context.source,
               original: context.original,
               file: layout.path,

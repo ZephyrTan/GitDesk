@@ -18,6 +18,35 @@ use std::{
 };
 use tauri::Manager;
 #[tauri::command]
+async fn clone_project(
+    jobs: tauri::State<'_, ops::Clones>,
+    address: String,
+    parent: String,
+    name: String,
+) -> Result<String> {
+    let stop = jobs.start()?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        ops::clone_project(&address, &parent, &name, &stop)
+    })
+    .await;
+    jobs.finish();
+    result.map_err(|_| "克隆中断，请先检查目标目录。")?
+}
+#[tauri::command]
+fn cancel_clone(jobs: tauri::State<'_, ops::Clones>) {
+    jobs.cancel();
+}
+#[tauri::command]
+async fn discover_projects(
+    paths: Vec<String>,
+    children: bool,
+    existing: Vec<String>,
+) -> Result<repo::Discovery> {
+    tauri::async_runtime::spawn_blocking(move || repo::discover_projects(paths, children, existing))
+        .await
+        .map_err(|_| "识别仓库中断，请重新选择目录。")?
+}
+#[tauri::command]
 async fn scan(path: String, base: String) -> Result<Review> {
     tauri::async_runtime::spawn_blocking(move || repo::scan(&path, &base))
         .await
@@ -217,6 +246,123 @@ async fn open_editor(
     .map_err(|_| "打开编辑器任务中断")?
 }
 #[tauri::command]
+async fn git_compare(
+    app: tauri::AppHandle,
+    path: String,
+    head: String,
+    source: String,
+    tip: String,
+) -> Result<ops::journal::Comparison> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::journal::compare(&access(&app)?, &path, &head, &source, &tip)
+    })
+    .await
+    .map_err(|_| "分支比较中断")?
+}
+#[tauri::command]
+async fn git_history(
+    app: tauri::AppHandle,
+    path: String,
+    query: ops::journal::Query,
+) -> Result<ops::journal::Page> {
+    tauri::async_runtime::spawn_blocking(move || ops::journal::page(&access(&app)?, &path, &query))
+        .await
+        .map_err(|_| "读取历史中断")?
+}
+#[tauri::command]
+async fn git_branch_coverage(
+    app: tauri::AppHandle,
+    path: String,
+    head: String,
+) -> Result<ops::journal::Coverage> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::journal::coverage(&access(&app)?, &path, &head)
+    })
+    .await
+    .map_err(|_| "读取分支合入情况中断")?
+}
+#[tauri::command]
+async fn git_revision_context(
+    app: tauri::AppHandle,
+    path: String,
+    id: String,
+) -> Result<ops::journal::Context> {
+    tauri::async_runtime::spawn_blocking(move || ops::journal::context(&access(&app)?, &path, &id))
+        .await
+        .map_err(|_| "读取提交关联中断")?
+}
+#[tauri::command]
+async fn git_integration(
+    app: tauri::AppHandle,
+    path: String,
+    id: String,
+    target: String,
+    tip: String,
+) -> Result<ops::journal::Integration> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::journal::trace(&access(&app)?, &path, &id, &target, &tip)
+    })
+    .await
+    .map_err(|_| "追溯合入记录中断")?
+}
+#[tauri::command]
+async fn git_merge_history(
+    app: tauri::AppHandle,
+    path: String,
+    id: String,
+    parent: String,
+    skip: usize,
+) -> Result<ops::journal::Introduced> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::journal::introduced(&access(&app)?, &path, &id, &parent, skip)
+    })
+    .await
+    .map_err(|_| "读取合入记录中断")?
+}
+#[tauri::command]
+async fn git_revision(
+    app: tauri::AppHandle,
+    path: String,
+    id: String,
+) -> Result<ops::journal::Summary> {
+    tauri::async_runtime::spawn_blocking(move || ops::journal::summary(&access(&app)?, &path, &id))
+        .await
+        .map_err(|_| "读取提交中断")?
+}
+#[tauri::command]
+async fn git_revision_files(
+    app: tauri::AppHandle,
+    path: String,
+    from: String,
+    id: String,
+) -> Result<Vec<ops::journal::File>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::journal::files_between(&access(&app)?, &path, &from, &id)
+    })
+    .await
+    .map_err(|_| "比较提交中断")?
+}
+#[tauri::command]
+async fn git_revision_diff(
+    app: tauri::AppHandle,
+    path: String,
+    id: String,
+    file: String,
+    from: Option<String>,
+) -> Result<ops::journal::Pair> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ops::journal::diff(&access(&app)?, &path, &id, &file, from.as_deref())
+    })
+    .await
+    .map_err(|_| "读取历史差异中断")?
+}
+#[tauri::command]
+async fn git_candidate_diff(app: tauri::AppHandle, request: Request) -> Result<Detail> {
+    tauri::async_runtime::spawn_blocking(move || ops::candidate_diff(&access(&app)?, &request))
+        .await
+        .map_err(|_| "读取提交差异中断")?
+}
+#[tauri::command]
 async fn git_info(app: tauri::AppHandle, path: String, source: String) -> Result<ops::Info> {
     tauri::async_runtime::spawn_blocking(move || ops::info(&access(&app)?, &path, &source))
         .await
@@ -248,7 +394,16 @@ async fn git_execute(
         if token != expected {
             return Err("预览已失效，请重试。".into());
         }
-        ops::execute(&access(&app)?, &request, &token, &confirmation)
+        let result = ops::execute(&access(&app)?, &request, &token, &confirmation)?;
+        if let Some(next) = &result.merge {
+            if next.plan.blocked.is_empty() {
+                let action = ops::Action::Merge {
+                    source: next.source.clone(),
+                };
+                *guard = Some((Request { action, ..request }, next.plan.token.clone()));
+            }
+        }
+        Ok(result)
     })
     .await
     .map_err(|_| "Git 操作中断，请检查当前状态")?
@@ -363,6 +518,7 @@ fn flush_on_exit(app: &tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        .manage(ops::Clones::default())
         .setup(|app| {
             let data = layout_path(app.handle())
                 .map(|p| Layout::read(&p))
@@ -375,7 +531,10 @@ fn main() {
                 displayed,
                 dirty: false,
             }));
-            app.manage(Sessions::new(app.path().resource_dir()?.join("shell")));
+            // A missing Resources directory must not abort the entire Tauri
+            // setup. Only interactive shells using nvm need this resource.
+            let shell_dir = app.path().resource_dir().ok().map(|p| p.join("shell"));
+            app.manage(Sessions::new(shell_dir));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -417,12 +576,16 @@ fn main() {
                 flush_on_exit(app);
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<ops::Clones>().cancel();
                 window.state::<Sessions>().shutdown();
             }
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             scan,
+            clone_project,
+            cancel_clone,
+            discover_projects,
             detail,
             load,
             save,
@@ -434,6 +597,16 @@ fn main() {
             open_editor,
             open_mr,
             git_info,
+            git_compare,
+            git_history,
+            git_branch_coverage,
+            git_revision_context,
+            git_merge_history,
+            git_integration,
+            git_revision,
+            git_revision_files,
+            git_revision_diff,
+            git_candidate_diff,
             git_ai_configure,
             git_conflict_feedback,
             git_blocks,
@@ -457,6 +630,7 @@ fn main() {
                 tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
             ) {
                 flush_on_exit(app);
+                app.state::<ops::Clones>().cancel();
                 app.state::<Sessions>().shutdown();
             }
         });

@@ -43,6 +43,7 @@
 .resize-handle:focus-visible {
   outline-offset: -3px;
 }
+.resize-handle.handle-parked,
 .resize-handle.handle-dock {
   top: -5px;
   bottom: auto;
@@ -57,11 +58,12 @@
   left: calc(var(--diff-left, 50%) - 5px);
 }
 .resize-handle.handle-diff::before,
+.resize-handle.handle-parked::before,
 .resize-handle.handle-dock::before {
   content: '';
   position: absolute;
   border-radius: 2px;
-  background: #aab9d0;
+  background: var(--stroke, #aab9d0);
 }
 .resize-handle.handle-diff::before {
   top: 9px;
@@ -69,6 +71,7 @@
   width: 2px;
   height: 16px;
 }
+.resize-handle.handle-parked::before,
 .resize-handle.handle-dock::before {
   left: calc(50% - 18px);
   top: 3px;

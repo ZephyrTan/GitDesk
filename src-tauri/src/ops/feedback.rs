@@ -54,14 +54,19 @@ pub fn preview(
     original: &str,
     scope: &Scope,
 ) -> Result<Feedback> {
-    let Action::Merge { source } = &request.action else {
-        return Err(STALE.into());
+    let source = match &request.action {
+        Action::Merge { source } => source.clone(),
+        Action::PushMerge {
+            route,
+            resolution: None,
+        } => route.right(),
+        _ => return Err(STALE.into()),
     };
     let p = super::preview(access, request)?;
     if p.token != original || p.blocked.is_empty() || p.files.is_empty() {
         return Err("合并预览已变化，请返回合并页重新预览。".into());
     }
-    build(&p, source, scope)
+    build(&p, &source, scope)
 }
 
 pub(super) fn build(p: &Preview, source: &str, scope: &Scope) -> Result<Feedback> {

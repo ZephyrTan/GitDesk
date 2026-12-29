@@ -1,7 +1,8 @@
 import { sampleConflict, splitConflict } from './conflicts.ts'
-import { shortRef } from './git.ts'
+import { shortRef, type PushRoute } from './git.ts'
 
 export type MergeContext = {
+  push?: PushRoute
   path: string
   branch: string
   head: string

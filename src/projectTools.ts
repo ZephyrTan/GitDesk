@@ -9,12 +9,32 @@ export type Tools = {
   manifest: string
   notice: string
 }
-export type Session = Project & { id: number; node?: string; script?: string; exit?: string }
+export type Session = Project & {
+  id: number
+  node?: string
+  script?: string
+  manifest?: string
+  exit?: string
+}
 
 export function runtime(tools: Tools, preference?: string) {
   const node = preference || tools.recommended || undefined
   const missing = !!node && !tools.versions.includes(node)
   return { node, missing, canRun: !!node && !missing }
+}
+
+export function runnableScript(key: string) {
+  return !!key && !/^-|[\x00-\x1F\x7F-\x9F]/.test(key)
+}
+
+export function restartPlan(tab: Session, tools: Tools, preference?: string) {
+  if (!tab.script || !runnableScript(tab.script)) throw new Error('此会话不是可重新运行的 npm 脚本。')
+  if (!Object.hasOwn(tools.scripts, tab.script))
+    throw new Error(tools.notice || '脚本已移除，请刷新项目脚本。')
+  if (!tab.manifest || tab.manifest !== tools.manifest) return { review: true } as const
+  const version = runtime(tools, preference)
+  if (!version.canRun) throw new Error('此项目未找到可用的 Node 版本，请重新选择。')
+  return { review: false, node: version.node, script: tab.script, manifest: tools.manifest } as const
 }
 
 export function scriptSteps(scripts: Tools['scripts'], key: string) {

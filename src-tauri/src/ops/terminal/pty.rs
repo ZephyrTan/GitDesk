@@ -16,6 +16,7 @@ use std::{
         atomic::{AtomicU32, Ordering},
         Mutex,
     },
+    time::{Duration, Instant},
 };
 
 const CLOSED: &str = "该终端已关闭。";
@@ -30,7 +31,7 @@ struct Session {
     child: Child,
 }
 pub struct Sessions {
-    shell_dir: std::path::PathBuf,
+    shell_dir: Option<std::path::PathBuf>,
     next: AtomicU32,
     tabs: Mutex<HashMap<u32, Session>>,
 }
@@ -89,9 +90,9 @@ fn spawn_pty(mut cmd: Command) -> io::Result<Session> {
         child: cmd.spawn()?,
     })
 }
-impl Drop for Session {
-    fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+impl Session {
+    fn request_stop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
             return;
         }
         // Only target this dedicated session's foreground job and its leader.
@@ -104,17 +105,25 @@ impl Drop for Session {
             libc::killpg(pid, libc::SIGKILL);
         }
         let _ = self.child.kill();
-        let _ = self.child.wait();
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        // On app exit, release every PTY without blocking the macOS main
+        // thread in waitpid. Any pending children are reaped by the OS.
+        self.request_stop();
     }
 }
 #[cfg(test)]
 impl Default for Sessions {
     fn default() -> Self {
-        Self::new(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("shell"))
+        Self::new(Some(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("shell"),
+        ))
     }
 }
 impl Sessions {
-    pub fn new(shell_dir: std::path::PathBuf) -> Self {
+    pub fn new(shell_dir: Option<std::path::PathBuf>) -> Self {
         Self {
             shell_dir,
             next: AtomicU32::new(0),
@@ -122,7 +131,7 @@ impl Sessions {
         }
     }
     pub(super) fn spawn(&self, mut cmd: Command) -> Result<u32> {
-        super::shell_init(&mut cmd, &self.shell_dir)?;
+        super::shell_init(&mut cmd, self.shell_dir.as_deref())?;
         let mut tabs = self.tabs.lock().map_err(|_| IO_ERROR)?;
         if tabs.len() >= 8 {
             return Err("最多同时运行 8 个会话，请先关闭一个。".into());
@@ -225,13 +234,82 @@ impl Sessions {
         Ok(())
     }
     pub fn close(&self, id: u32) -> Result<()> {
-        let session = self.tabs.lock().map_err(|_| IO_ERROR)?.remove(&id);
-        drop(session);
-        Ok(())
+        if let Some(tab) = self.tabs.lock().map_err(|_| IO_ERROR)?.get_mut(&id) {
+            tab.request_stop();
+        }
+        self.wait_for_exit(id, Duration::from_secs(3))
+    }
+    // Keep the session registered until the child is reaped. A concurrent
+    // terminal_read may reap it first. Never wait while holding the map lock.
+    fn wait_for_exit(&self, id: u32, timeout: Duration) -> Result<()> {
+        let start = Instant::now();
+        let mut discard = [0u8; 8192];
+        loop {
+            {
+                let mut tabs = self.tabs.lock().map_err(|_| IO_ERROR)?;
+                let Some(tab) = tabs.get_mut(&id) else {
+                    return Ok(());
+                };
+                if tab.child.try_wait().map_err(|_| IO_ERROR)?.is_some() {
+                    tabs.remove(&id);
+                    return Ok(());
+                }
+                // macOS can keep the session leader in exit until pending
+                // PTY output is consumed. After an explicit close there may
+                // no longer be a webview reader. The master is nonblocking.
+                // Read one bounded chunk per poll; EAGAIN/EIO are normal.
+                let _ = tab.master.read(&mut discard);
+            }
+            if start.elapsed() >= timeout {
+                return Err("原进程尚未退出，请稍后重试。".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     pub fn shutdown(&self) {
         if let Ok(mut tabs) = self.tabs.lock() {
             tabs.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_a_tab_with_unread_output_reaps_the_child_without_a_webview_reader() {
+        let sessions = Sessions::default();
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf 'pending prompt'; exec /bin/sleep 10"]);
+        let id = sessions.spawn(cmd).unwrap();
+        let master = sessions.fd(id).unwrap();
+        let mut pending = libc::pollfd {
+            fd: master.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll inspects this one live descriptor without consuming
+        // bytes. This reproduces a hidden tab with no active reader.
+        assert_eq!(unsafe { libc::poll(&mut pending, 1, 2000) }, 1);
+        assert_ne!(pending.revents & libc::POLLIN, 0);
+        drop(master);
+        sessions.close(id).unwrap();
+        assert!(sessions.fd(id).is_err());
+    }
+
+    #[test]
+    fn timeout_keeps_the_original_session_until_reaped() {
+        let sessions = Sessions::default();
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("10");
+        let id = sessions.spawn(cmd).unwrap();
+        assert!(sessions
+            .wait_for_exit(id, Duration::from_millis(30))
+            .is_err());
+        assert!(sessions.fd(id).is_ok());
+        sessions.close(id).unwrap();
+        assert!(sessions.fd(id).is_err());
+        sessions.close(id).unwrap();
     }
 }

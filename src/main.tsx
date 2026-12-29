@@ -1,14 +1,30 @@
 import { notify as say } from './toast'
-import { present, ToastHost } from './ToastHost'
+import { Modal } from './Modal'
+import { Precheck, ReviewNotes } from './ReviewDialogs'
+import { Rollback } from './RollbackDialog'
+import { ToastHost } from './ToastHost'
+import { ParkedImport } from './ParkedImport'
+import { CloneProject } from './CloneProject'
+import { ParkedProjects } from './ParkedProjects'
+import {
+  appendParked,
+  appendClone,
+  splitProjects,
+  type Discovery,
+  moveProject,
+  projectMatch,
+  workingNotes,
+  scanProjects,
+  type ParkedProject,
+} from './projects'
 import { ProjectStatus } from './ProjectStatus'
 import { BasePicker } from './BranchPicker'
 import { createRoot } from 'react-dom/client'
-import { useEffect, useEffectEvent, useRef, useState, useMemo, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
-  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -17,25 +33,23 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   ClipboardCheck,
-  Copy,
+  Download,
   FolderGit2,
   FolderPlus,
+  Ellipsis,
   Pin,
+  List,
+  ListTree,
   GitBranch,
-  GitPullRequest,
   GitCommitHorizontal,
   MessageSquare,
   MessageSquarePlus,
-  RefreshCw,
   RotateCcw,
   Search,
-  Trash2,
   X,
   AlertCircle,
   ShieldCheck,
-  Keyboard,
   FlaskConical,
-  Square,
   ChevronUp,
   Clock3,
 } from 'lucide-react'
@@ -62,14 +76,22 @@ import {
   type Note,
 } from './model'
 import './styles.css'
+import './git.css'
 import { copyFeedback } from './clipboard'
 import { ProjectDock } from './ProjectDock'
 import type { ToolRequest } from './projectTools'
 import { RepoMenu, menuTrigger, type MenuTarget } from './RepoMenu'
-import type { GitEntry } from './git'
+import { candidateId, type GitEntry } from './git'
 import { loadPaneSizes, ResizeHandle, savePaneSizes } from './ResizeHandle'
-import { GitPanel, type CommitDraft } from './GitPanel'
+import type { CommitDraft } from './GitPanel'
+import { QuickOpen } from './QuickOpen'
+import { WorkspaceBar } from './WorkspaceBar'
+import { usePanePreference } from './ThemePicker'
+import { FileGlyph } from './FileGlyph'
+import { entryFor, type Command, type PaletteMode, type Selection } from './workbench'
+import './workspace.css'
 
+const GitPanel = lazy(() => import('./GitPanel').then((module) => ({ default: module.GitPanel })))
 const desktop = isTauri()
 const snapshots = new Map<string, string>()
 let saving = Promise.resolve()
@@ -82,54 +104,42 @@ function remember(key: string, text: string) {
     if (n > 16 * 1024 * 1024) snapshots.delete(k)
   }
 }
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const modal = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const d = modal.current!
-    const dismissDialog = present(d)
-    d.querySelector('textarea')?.focus()
-    return dismissDialog
-  }, [])
-  return (
-    <dialog
-      ref={modal}
-      onCancel={(e) => {
-        e.preventDefault()
-        close()
-      }}
-    >
-      <header>
-        <h2>{title}</h2>
-        <button title="关闭" className="icon" onClick={close}>
-          <X size={18} />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  )
-}
 function App() {
+  const [hidden, hide] = useState(false)
+  const [scopeRoot, scopeTo] = useState('')
+  const [flat, setFlat] = usePanePreference('flat', false)
+  const [paletteMode, setPaletteMode] = useState<PaletteMode>('files')
   const [tool, setTool] = useState<ToolRequest>()
   const running = useRef(new Map<number, string>())
   const [entry, setEntry] = useState<GitEntry>()
   const [context, setContext] = useState<MenuTarget>()
+  const rollbackScope = useMemo(
+    () =>
+      context?.folder
+        ? { folder: context.folder }
+        : context?.item
+          ? { file: context.item.file.path }
+          : undefined,
+    [context],
+  )
   const commitDrafts = useRef(new Map<string, CommitDraft>())
   const [fromCommit, setFromCommit] = useState('')
   const [memory, setMemory] = useState<Memory>(initial)
   const [loaded, setLoaded] = useState(false),
     [failure, setFailure] = useState(''),
     [saveError, setSaveError] = useState('')
-  const [real, setReal] = useState<Review[]>([]),
+  const [real, setReal] = useState(() => new Map<string, Review>()),
     [round, setRound] = useState(0)
   const [selection, setSelection] = useState(''),
     [mode, setMode] = useState('auto')
   const [focusNote, setFocusNote] = useState<Note>()
   const [refreshDetail, retry] = useState(0)
-  const [split, setSplit] = useState(true),
+  const [split, setSplit] = usePanePreference('split', true),
     [checking, setChecking] = useState(false)
   const [filter, setFilter] = useState('all'),
     [query, setQuery] = useState('')
   const [fold, setFold] = useState(() => new Set<string>())
+  const [revealFile, requestReveal] = useState(0)
   const [popup, setPopup] = useState(''),
     [draft, setDraft] = useState(''),
     [where, setWhere] = useState(''),
@@ -142,16 +152,35 @@ function App() {
     list = useRef<HTMLElement>(null)
   const live = useRef(memory)
   live.current = memory
-  const { sources, marks, notes: records } = memory
-  const notes = useMemo(() => records.filter((n) => !n.resolved), [records])
+  const { sources, marks, notes: storedNotes } = memory
   const sample = !sources.length
   const example = useMemo(() => demo(round), [round])
-  const reviews = sample ? example.reviews : real
+  const configured = useMemo(
+    () => (sample ? example.reviews.map(({ root }) => ({ root, base: '' })) : sources),
+    [sample, example, sources],
+  )
+  const { working, paused } = useMemo(
+    () => splitProjects(configured, memory.parked),
+    [configured, memory.parked],
+  )
+  const reports = useMemo(
+    () => (sample ? new Map(example.reviews.map((r) => [r.root, r])) : real),
+    [sample, example, real],
+  )
+  const active = useMemo(() => working.filter((s) => reports.has(s.root)), [working, reports])
+  const reviews = useMemo(() => active.map((s) => reports.get(s.root)!), [active, reports])
+  const records = useMemo(() => workingNotes(storedNotes, paused, reviews), [storedNotes, paused, reviews])
+  const notes = useMemo(() => records.filter((n) => !n.resolved), [records])
+  const needle = query.trim().toLowerCase()
+  const hits = useMemo(
+    () => new Set(needle ? reviews.filter((repo, i) => projectMatch(active[i], repo.root, needle)) : []),
+    [needle, reviews, active],
+  )
   const all = useMemo(() => items(reviews, marks), [reviews, marks])
   const groups = useMemo(() => {
     const byRepo = new Map<Review, Item[]>()
     for (const entry of all) {
-      if (!matches(entry, filter, query)) continue
+      if (!matches(entry, filter, hits.has(entry.repo) ? '' : needle)) continue
       const list = byRepo.get(entry.repo)
       if (list) list.push(entry)
       else byRepo.set(entry.repo, [entry])
@@ -161,24 +190,38 @@ function App() {
         byRepo.get(repo) || [],
         (x) => x.file.path,
         (x) => x.complete,
+        flat,
       ),
     )
-  }, [all, reviews, filter, query])
+  }, [all, reviews, filter, hits, needle, flat])
   const projects = useMemo(
-    () => projectRows(reviews, sources, memory.pinned),
-    [reviews, sources, memory.pinned],
+    () => projectRows(reviews, active, memory.pinned),
+    [reviews, active, memory.pinned],
   )
   const toolProjects = useMemo(
-    () =>
-      projects.map(({ repo, source }) => ({
+    () => [
+      ...projects.map(({ repo, source }) => ({
         root: repo.root,
         source: source.root,
         unavailable: !!repo.error,
       })),
-    [projects],
+      ...paused.map(({ source, root }) => ({ source: source.root, root })),
+    ],
+    [projects, paused],
   )
-  const visible = useMemo(() => projects.flatMap(({ index }) => groups[index].files), [groups, projects])
+  const scope = projects.find((p) => p.repo.root === scopeRoot)?.repo
+  const shown = useMemo(
+    () =>
+      projects.filter(
+        ({ repo, index }) =>
+          (!scope || repo === scope) && (!needle || hits.has(repo) || groups[index].files.length),
+      ),
+    [projects, groups, hits, needle, scope],
+  )
+  const visible = useMemo(() => shown.flatMap(({ index }) => groups[index].files), [groups, shown])
   const cur = visible.find((x) => x.key === selection) || visible[0]
+  const current = cur?.repo ?? scope ?? shown[0]?.repo
+  const currentProject = projects.find((p) => p.repo === current)
   const idx = visible.indexOf(cur)
   const file = cur?.file
   const key = cur?.key
@@ -203,15 +246,27 @@ function App() {
   const done = all.length - gate.pending.length
   const reviewed = view === 'stage' ? cur?.indexOk : cur?.approved
   const notesHere = notes.filter((n) => n.key === key)
-  const allFolded = projects.length > 0 && projects.every(({ repo }) => fold.has(repo.root))
+  const annotatedKeys = useMemo(() => new Set(notes.map((n) => n.key)), [notes])
+  const filtered = useMemo(() => (scope ? all.filter((i) => i.repo === scope) : all), [scope, all])
+  const hasFilter = !!needle || filter !== 'all'
+  const scopeErrors = scope ? (scope.error ? 1 : 0) : gate.errors.length
+  const pendingInScope = useMemo(
+    () => (scope ? gate.pending.filter((x) => x.repo === scope) : gate.pending),
+    [gate.pending, scope],
+  )
+  const noPending = filter === 'pending' && !needle && !pendingInScope.length
+  const noRecheck = filter === 'changed' && !needle && !visible.length
+  const emptyQueue = !scopeErrors && (noPending || noRecheck)
+  const nextPending = pendingInScope.find((x) => !x.file.issue) ?? pendingInScope[0]
+  const allFolded = shown.length > 0 && shown.every(({ repo }) => fold.has(repo.root))
   const FoldIcon = allFolded ? ChevronsUpDown : ChevronsDownUp
   const filters = [
-    ['all', '全部', all.length],
-    ['pending', '待审', gate.pending.length],
-    ['changed', '复审', all.filter((x) => x.changed).length],
-    ['new', '未跟踪', all.filter((x) => x.file.kind === 'U').length],
+    ['all', '全部', filtered.length],
+    ['pending', '待审', pendingInScope.length],
+    ['changed', '复审', filtered.filter((x) => x.changed).length],
+    ['new', '未跟踪', filtered.filter((x) => x.file.kind === 'U').length],
   ] as const
-  function update(next: Memory, confirmation?: string) {
+  function update(next: Memory, confirmation?: string, revertOnFailure?: Memory) {
     live.current = next
     setMemory(next)
     if (!next.sources.length && !memory.sources.length) return
@@ -224,45 +279,50 @@ function App() {
           if (confirmation) say(confirmation, 'success')
         })
         .catch((e) => {
+          if (revertOnFailure && live.current === next) {
+            live.current = revertOnFailure
+            setMemory(revertOnFailure)
+          }
           setSaveError(String(e))
           say('设置或审阅记录未保存，请检查本机存储空间', 'error')
         })
     }
   }
-  async function refresh(src = live.current.sources, manual = false, announce = false) {
+  async function refresh(src = live.current.sources, manual = false, announce = false, restored?: Source) {
     if (busy.current && !manual) return
     const request = ++seq.current
     busy.current = true
     setChecking(true)
-    const results: Review[] = []
-    for (let i = 0; i < src.length; i += 3) {
-      const chunk = await Promise.all(
-        src.slice(i, i + 3).map(async (s) => {
-          try {
-            return await invoke<Review>('scan', { path: s.root, base: s.base })
-          } catch (e) {
-            return { ...s, error: String(e), refs: [], branch: '', files: [] } as Review
-          }
-        }),
-      )
-      if (request !== seq.current) return
-      results.push(...chunk)
-    }
+    const partial =
+      restored && !src.some((s) => s !== restored && !live.current.parked?.[s.root] && !real.has(s.root))
+    const results = await scanProjects(
+      partial ? [restored] : src,
+      () => request === seq.current,
+      () => live.current.parked,
+      async (s) => {
+        try {
+          return await invoke<Review>('scan', { path: s.root, base: s.base })
+        } catch (e) {
+          return { ...s, error: String(e), refs: [], branch: '', files: [] } as Review
+        }
+      },
+    )
+    if (!results || request !== seq.current) return
     const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     setStamp(now)
-    setReal(results)
+    setReal((prev) => (partial ? new Map([...prev, ...results]) : results))
     if (announce) {
-      const errors = results.filter((r) => r.error).length
+      const errors = [...results.values()].filter((r) => r.error).length
       if (errors) say(errors + ' 个仓库刷新失败，请检查项目状态', 'error')
       else
         say(
-          results.length ? '已刷新 ' + results.length + ' 个仓库' : '暂无本地仓库可刷新',
-          results.length ? 'success' : 'info',
+          results.size ? '已刷新 ' + results.size + ' 个仓库' : '暂无本地仓库可刷新',
+          results.size ? 'success' : 'info',
         )
     }
     setChecking(false)
     busy.current = false
-    if (manual && request === seq.current) retry((r) => r + 1)
+    if (manual && request === seq.current && (announce || !!err)) retry((r) => r + 1)
   }
   useEffect(() => {
     let canceled = false
@@ -302,7 +362,7 @@ function App() {
     }
   }, [loaded])
   useEffect(() => {
-    if (!loaded || sample || popup) return
+    if (!loaded || sample || popup || !working.length) return
     const tick = () => {
       if (!document.hidden && document.hasFocus()) refresh()
     }
@@ -312,7 +372,7 @@ function App() {
       clearInterval(timer)
       window.removeEventListener('focus', tick)
     }
-  }, [loaded, sample, popup, sources])
+  }, [loaded, sample, popup, sources, working.length])
   const onDrop = useEffectEvent((paths: string[]) => add(paths))
   useEffect(() => {
     if (!desktop || !loaded || popup) return
@@ -350,6 +410,25 @@ function App() {
     }
     document.querySelector('.file.selected')?.scrollIntoView({ block: 'nearest' })
   }, [key, view])
+  const reveal = useRef('')
+  const [restoredRoot, setRestoredRoot] = useState('')
+  useEffect(() => {
+    if (!restoredRoot) return
+    const timer = window.setTimeout(() => setRestoredRoot(''), 1600)
+    return () => window.clearTimeout(timer)
+  }, [restoredRoot])
+  useEffect(() => {
+    if (!reveal.current) return
+    const row = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-source]') ?? []).find(
+      (el) => el.dataset.source === reveal.current,
+    )
+    if (row) {
+      setRestoredRoot(reveal.current)
+      reveal.current = ''
+      row.querySelector<HTMLButtonElement>('.repoName')?.focus({ preventScroll: true })
+      row.querySelector('.repoName')?.scrollIntoView({ block: 'start' })
+    }
+  }, [shown])
   function changeSources(next: Source[]) {
     const roots = next.map((s) => s.root)
     if (Array.from(running.current.values()).some((root) => !roots.includes(root))) {
@@ -358,24 +437,33 @@ function App() {
       return
     }
     if (tool && !roots.includes(tool.source) && !running.current.size) setTool(undefined)
+    const retained = new Set(roots)
+    for (const root of roots) retained.add(real.get(root)?.root ?? memory.parked?.[root] ?? root)
     const nextMemory =
       sample || !next.length
         ? initial()
         : {
             ...memory,
             pinned: memory.pinned?.filter((root) => roots.includes(root)),
-            notes: records.filter((n) => roots.includes(n.root)),
+            branchFavorites: Object.fromEntries(
+              Object.entries(memory.branchFavorites ?? {}).filter(([root]) => retained.has(root)),
+            ),
+            parked: Object.fromEntries(
+              Object.entries(memory.parked ?? {}).filter(([root]) => roots.includes(root)),
+            ),
+            notes: storedNotes.filter((n) => retained.has(n.root)),
             marks: Object.fromEntries(
               Object.entries(marks).filter(([k]) =>
-                roots.some((root) => k.startsWith('[' + JSON.stringify(root) + ',')),
+                [...retained].some((root) => k.startsWith('[' + JSON.stringify(root) + ',')),
               ),
             ),
           }
     const delta = next.length - memory.sources.length
     update(
-      { ...nextMemory, sources: next, commitAi: memory.commitAi },
+      { ...nextMemory, sources: next, commitAi: memory.commitAi, editor: memory.editor },
       delta > 0 ? '已添加 ' + delta + ' 个仓库' : delta < 0 ? '已从列表移出仓库' : '对比基准已更新',
     )
+    scopeTo('')
     setFold(new Set())
     setFilter('all')
     setQuery('')
@@ -384,8 +472,11 @@ function App() {
     setPopup('')
     snapshots.clear()
     setFromCommit('')
-    commitDrafts.current.clear()
-    setReal([])
+    for (const key of commitDrafts.current.keys()) {
+      const [root] = JSON.parse(key)
+      if (!retained.has(root)) commitDrafts.current.delete(key)
+    }
+    setReal(new Map())
     refresh(next, true)
   }
   async function add(paths?: string[]) {
@@ -413,6 +504,7 @@ function App() {
   function jump(x: Item, stage = false, clear = false) {
     if (!x) return
     if (clear) {
+      if (x.repo !== scope) scopeTo('')
       setQuery('')
       setFilter('all')
     }
@@ -427,10 +519,30 @@ function App() {
       return next
     })
   }
+  useLayoutEffect(() => {
+    if (!revealFile) return
+    function focusRow() {
+      if (document.querySelector('dialog[open]')) return false
+      const row = list.current?.querySelector<HTMLButtonElement>('.file.selected')
+      if (row && !row.closest('[inert]')) {
+        row.focus({ preventScroll: true })
+        return true
+      }
+      document.querySelector('main')?.focus({ preventScroll: true })
+      return false
+    }
+    // A palette choice may unfold a folder or move the virtual window.
+    if (focusRow()) return
+    const frame = requestAnimationFrame(focusRow)
+    return () => cancelAnimationFrame(frame)
+  }, [revealFile])
+  function focusSelection() {
+    requestReveal((id) => id + 1)
+  }
   function step(delta: number) {
     if (visible.length) jump(visible[(idx + visible.length + delta) % visible.length])
   }
-  function accept(back = false) {
+  function accept() {
     if (!cur || popup || !detail || file.issue || !document.querySelector('.diff[data-ready="true"]')) {
       say('请先查看完整差异', 'warning')
       return
@@ -461,15 +573,17 @@ function App() {
       say('暂存已核对，请继续看全部差异')
       return
     }
-    if (back) {
+    if (fromCommit === key) {
       openGit(true)
       return
     }
     const next = [...visible.slice(idx + 1), ...visible.slice(0, idx)].find(
       (x) => !x.complete && !x.file.issue,
     )
-    if (next) jump(next)
-    else
+    if (next) {
+      jump(next)
+      if (document.activeElement?.matches('.tree-leaf')) focusSelection()
+    } else if (needle || !['pending', 'changed'].includes(filter))
       say(gate.pending.length === 1 ? '文件已全部审阅，提交前请再检查' : '当前筛选内没有其他可预览的待审文件')
   }
   function annotate(at: string) {
@@ -491,7 +605,7 @@ function App() {
       body: draft.trim(),
       location: where,
     }
-    update({ ...memory, notes: [...records, note] })
+    update({ ...memory, notes: [...storedNotes, note] })
     setPopup('')
     say('已添加批注，可在「反馈给 AI」中复制', 'success')
   }
@@ -540,46 +654,136 @@ function App() {
       await copyFeedback(exportNotes(notes), '已复制反馈，可以粘贴给 AI')
       setPopup('')
     } catch {
-      close()
+      /* The copy helper shows the reason. Leave the notes available for a retry. */
     }
   }
-  useEffect(() => {
-    function keys(e: KeyboardEvent) {
-      if (popup || !loaded) return
-      const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key === 'f') {
-        e.preventDefault()
-        search.current?.focus()
-        return
-      }
-      if ((e.target as Element)?.matches('input,textarea,select')) return
-      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
-        if (
-          e.defaultPrevented ||
-          e.isComposing ||
-          (e.target as HTMLElement)?.closest('[contenteditable],.xterm,.dock-work,.dock-header')
-        )
-          return
-        e.preventDefault()
-        if (!e.repeat) void openEditor()
-      } else if (mod && e.key === 'k') {
-        e.preventDefault()
-        openGit()
-      } else if (mod && e.key === 'Enter') {
-        e.preventDefault()
-        accept()
-      } else if (mod && !e.shiftKey && e.key === 'o') {
-        e.preventDefault()
-        add()
-      } else if (mod && e.key === 'r') {
-        e.preventDefault()
-        refresh(sources, true, true)
-      } else if (!mod && (e.key === 'j' || e.key === 'k')) step(e.key === 'j' ? 1 : -1)
-      else if (!mod && e.key === 'c') annotate('文件')
+  function palette(mode: PaletteMode) {
+    setPaletteMode(mode)
+    setPopup('quick')
+  }
+  function available(command: Command) {
+    if (['help', 'add', 'clone', 'refresh', 'notes', 'sidebar'].includes(command)) return true
+    if (command === 'check') return !!working.length
+    if (command === 'fileHistory') return !!cur
+    if (['terminal', 'scripts', 'node'].includes(command) && sample) return false
+    return !!current && !current.error
+  }
+  function choose(result: Selection) {
+    close()
+    if ('item' in result) {
+      jump(result.item, false, true)
+      focusSelection()
+    } else if ('command' in result) run(result.command)
+    else {
+      scopeTo(result.root)
+      setFilter('all')
+      setQuery('')
+      hide(false)
+      const first = all.find((x) => x.repo.root === result.root)
+      if (first) {
+        jump(first)
+        focusSelection()
+      } else if (result.root) setSelection('')
+      if (result.root)
+        setFold((old) => {
+          const next = new Set(old)
+          next.delete(result.root)
+          return next
+        })
     }
-    window.addEventListener('keydown', keys)
-    return () => window.removeEventListener('keydown', keys)
+  }
+  function run(command: Command) {
+    if (!available(command)) return say('请先选择可用的仓库或文件', 'warning')
+    switch (command) {
+      case 'help':
+      case 'notes':
+        setPopup(command)
+        return
+      case 'sidebar':
+        hide((v) => !v)
+        return
+      case 'check':
+        setPopup('check')
+        void refresh(sources, true)
+        return
+      case 'add':
+        void add()
+        return
+      case 'clone':
+        if (desktop) setPopup('clone')
+        else say('请在 Mac 上打开 GitDesk.app 克隆仓库')
+        return
+      case 'refresh':
+        if (!busy.current) void refresh(sources, true, true)
+        return
+      case 'scripts':
+      case 'node':
+      case 'terminal':
+        if (currentProject)
+          setTool({ root: currentProject.repo.root, source: currentProject.source.root, action: command })
+        return
+      default:
+        if (current) openEntry(entryFor(current.root, command, cur?.file.path))
+    }
+  }
+  const keys = useEffectEvent((e: KeyboardEvent) => {
+    if (popup || !loaded || document.querySelector('dialog[open]') || e.defaultPrevented || e.isComposing)
+      return
+    const el = e.target as HTMLElement
+    if (el?.closest('[contenteditable],.xterm,.dock-work,.dock-header')) return
+    const mod = e.metaKey || e.ctrlKey
+    const key = e.key.toLowerCase()
+    if (mod && !e.altKey && !e.shiftKey && key === 'f') {
+      e.preventDefault()
+      hide(false)
+      requestAnimationFrame(() => {
+        search.current?.focus()
+        search.current?.select()
+      })
+      return
+    }
+    if (e.altKey) return
+    if (mod && key === 'p') {
+      e.preventDefault()
+      if (!e.repeat) palette(e.shiftKey ? 'commands' : 'files')
+      return
+    }
+    if (el?.matches('input,textarea,select') && !(e.metaKey && ['l', 'k', 'b', 'r', 'o'].includes(key)))
+      return
+    if (!mod && el?.matches('.tree-leaf') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault()
+      step(e.key === 'ArrowUp' ? -1 : 1)
+      focusSelection()
+      return
+    }
+    if (mod) {
+      const command = e.shiftKey
+        ? key === 'k'
+          ? 'push'
+          : undefined
+        : ({ k: 'commit', o: 'add', r: 'refresh', l: 'history', b: 'sidebar' } as Record<string, Command>)[
+            key
+          ]
+      if (!command && !['o', 'enter'].includes(key)) return
+      e.preventDefault()
+      if (e.repeat) return
+      if (key === 'o' && e.shiftKey) void openEditor()
+      else if (key === 'enter') accept()
+      else if (command) run(command)
+    } else if (key === 'j' || key === 'k') {
+      e.preventDefault()
+      step(key === 'j' ? 1 : -1)
+      if (el?.matches('.tree-leaf')) focusSelection()
+    } else if (key === 'c' && !e.repeat) {
+      e.preventDefault()
+      annotate('文件')
+    } else if (e.key === '?') setPopup('help')
   })
+  useEffect(() => {
+    const dispatch = (e: KeyboardEvent) => keys(e)
+    window.addEventListener('keydown', dispatch)
+    return () => window.removeEventListener('keydown', dispatch)
+  }, [])
   function menu(target: MenuTarget) {
     if (target.item && target.item.key !== key) jump(target.item)
     setContext(target)
@@ -592,6 +796,54 @@ function App() {
     if (!project.pinned) list.current?.scrollTo({ top: 0 })
     say((project.pinned ? '已取消置顶 · ' : '已置顶 · ') + name(project.repo.root), 'success')
   }
+  function importParked(report: Discovery) {
+    const current = live.current
+    const { next, message } = appendParked(current, report)
+    close()
+    if (next === current) {
+      say(message, report.invalid ? 'warning' : 'info')
+      return
+    }
+    update(next, message, current)
+  }
+  function parkProject({ source, repo }: (typeof projects)[number]) {
+    close()
+    if (restoredRoot === source.root) setRestoredRoot('')
+    update(moveProject(live.current, source, repo.root), '已移至暂放 · ' + name(repo.root))
+    setReal((prev) => {
+      const next = new Map(prev)
+      next.delete(source.root)
+      return next
+    })
+    if (scopeRoot === repo.root) scopeTo('')
+    if (entry?.path === repo.root) {
+      setFromCommit('')
+      setEntry(undefined)
+    }
+  }
+  function restoreProject({ source, root }: ParkedProject) {
+    const next = moveProject(live.current, source)
+    update(next, '已移回工作中 · ' + name(root))
+    revealProject(next, source, root)
+  }
+  function cloned(root: string) {
+    const { next, source } = appendClone(live.current, root)
+    close()
+    update(next, '已克隆并加入工作中 · ' + name(root))
+    revealProject(next, source, root)
+  }
+  function revealProject(next: Memory, source: Source, root: string) {
+    scopeTo('')
+    hide(false)
+    reveal.current = source.root
+    setQuery('')
+    setFold((prev) => {
+      const next = new Set(prev)
+      next.delete(root)
+      return next
+    })
+    void refresh(next.sources, true, false, source)
+  }
   function openEntry(initial: GitEntry) {
     setEntry(initial)
     setContext(undefined)
@@ -599,95 +851,111 @@ function App() {
     setPopup('git')
     // The branch picker reads only the selected repository. After switching,
     // GitPanel syncs the reviews and comparison base through the normal flow.
-    if (initial.mode !== 'branches') refresh(sources, true)
+    if (initial.mode === 'commit' && !sample)
+      refresh(sources, true, false, projects.find((p) => p.repo.root === initial.path)?.source)
   }
   function openGit(resume = false) {
+    if (!reviews.length) return
     if (!resume) setEntry(undefined)
     setFromCommit('')
     setPopup('git')
-    refresh(sources, true)
+    if (!sample)
+      refresh(
+        sources,
+        true,
+        false,
+        projects.find((p) => p.repo.root === (resume ? entry?.path : current?.root))?.source,
+      )
   }
   function close() {
     setContext(undefined)
     setPopup('')
   }
-  const menuProject = context && projects.find((p) => p.repo.root === context.repo.root)
+  const menuProject =
+    context &&
+    (projects.find((p) => p.repo === context.repo) ?? projects.find((p) => p.repo.root === context.repo.root))
   if (failure || !loaded) return <div className="center">{failure || '正在打开 GitDesk…'}</div>
   return (
-    <div className="shell">
-      <div className="topbar">
-        <div className="brand">
-          <span className="logo">
-            <GitPullRequest size={20} />
-          </span>
-          GitDesk
-          <button
-            className="git-entry"
-            title="提交、推送、合并和历史 ⌘K"
-            onClick={() => openGit()}
-            disabled={!reviews.length}
-          >
-            <GitCommitHorizontal size={16} /> Git 操作
-          </button>
-        </div>
-        <div className="topActions">
-          <div className="progress">
-            <span>审阅进度</span>
-            <progress value={done} max={all.length || 1} />
-            <b>
-              {done} / {all.length}
-            </b>
-          </div>
-          <span className="grow" />
-          <button className="icon" title="快捷键与帮助" onClick={() => setPopup('help')}>
-            <Keyboard size={18} />
-          </button>
-          <button
-            className="icon"
-            title="刷新 ⌘R"
-            onClick={() => {
-              refresh(sources, true, true)
-            }}
-          >
-            <RefreshCw size={16} className={checking ? 'spin' : ''} />
-          </button>
-          <button className="outline" onClick={() => setPopup('notes')}>
-            <MessageSquare size={16} />
-            反馈给 AI {notes.length > 0 && <b>{notes.length}</b>}
-          </button>
-          <button
-            className="outline"
-            onClick={() => {
-              setPopup('check')
-              refresh(sources, true)
-            }}
-          >
-            <ClipboardCheck size={16} />
-            提交前检查
-          </button>
-        </div>
-      </div>
+    <div className={'shell' + (hidden ? ' sidebar-hidden' : '')}>
+      <WorkspaceBar
+        sample={sample}
+        current={current}
+        checking={checking}
+        hidden={hidden}
+        open={run}
+        palette={palette}
+      />
+      {popup === 'quick' && (
+        <QuickOpen
+          mode={paletteMode}
+          all={all}
+          current={current}
+          active={cur}
+          reviews={reviews}
+          scope={scope?.root || ''}
+          enabled={available}
+          choose={choose}
+          close={close}
+        />
+      )}
       {saveError && (
         <div role="alert" className="warning">
           {saveError}
         </div>
       )}
       <div className="body">
-        <aside>
+        <aside aria-label="仓库和变更" inert={hidden}>
           <div className="asideTop">
             <div className="title">
-              <h2>变更文件</h2>
+              <h2 className="working-title">
+                {scope ? '当前仓库' : '工作中'}{' '}
+                <span className="project-count">
+                  {needle ? shown.length + ' / ' : ''}
+                  {scope ? 1 : working.length}
+                </span>
+              </h2>
+              <button
+                className="add clone-entry"
+                title="从 HTTPS 或 SSH 地址克隆仓库"
+                onClick={() => (desktop ? setPopup('clone') : say('请在 Mac 上打开 GitDesk.app 克隆仓库'))}
+              >
+                <Download size={15} />
+                克隆
+              </button>
               <button className="add" onClick={() => add()}>
                 <FolderPlus size={16} />
                 添加仓库
               </button>
             </div>
+            {scope && (
+              <button className="scope-back" onClick={() => scopeTo('')}>
+                <ChevronLeft size={13} />
+                显示全部仓库
+              </button>
+            )}
             <label className="search">
               <Search size={15} />
               <input
                 ref={search}
-                placeholder="搜索文件或路径"
+                placeholder="搜索项目、文件或路径"
+                aria-label="搜索项目、文件或路径"
                 value={query}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return
+                  if (e.key === 'Escape') {
+                    setQuery('')
+                    e.currentTarget.blur()
+                  }
+                  if (e.key === 'Enter' && cur) {
+                    e.preventDefault()
+                    jump(cur)
+                    focusSelection()
+                  }
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    step(e.key === 'ArrowDown' ? 1 : -1)
+                  }
+                }}
                 onChange={(e) => setQuery(e.target.value)}
               />
               {query ? (
@@ -699,178 +967,243 @@ function App() {
               )}
             </label>
             <div className="filters">
-              <label className="filter-choice">
-                <select aria-label="筛选变更文件" value={filter} onChange={(e) => setFilter(e.target.value)}>
-                  {filters.map(([k, label, n]) => (
-                    <option key={k} value={k}>
-                      {label} {n}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} aria-hidden="true" />
-              </label>
+              <div
+                className={'filter-tabs' + (filtered.length >= 100 ? ' long-counts' : '')}
+                role="group"
+                aria-label="筛选变更文件"
+              >
+                {filters.map(([k, label, n]) => (
+                  <button
+                    key={k}
+                    aria-pressed={k === filter}
+                    onClick={() => setFilter(k)}
+                    title={label + ' · ' + n}
+                  >
+                    {label}
+                    <b>{n}</b>
+                  </button>
+                ))}
+              </div>
+              <span className="grow" />
               <button
-                disabled={!projects.length}
+                className="icon"
+                title={flat ? '按目录显示' : '平铺文件列表'}
+                aria-pressed={flat}
+                onClick={() => setFlat(!flat)}
+              >
+                {flat ? <ListTree size={15} /> : <List size={15} />}
+              </button>
+              <button
+                disabled={!shown.length}
                 title={allFolded ? '展开所有项目' : '收起所有项目'}
-                onClick={() => setFold(new Set(allFolded ? [] : projects.map(({ repo }) => repo.root)))}
+                onClick={() =>
+                  setFold((prev) => {
+                    const next = new Set(prev)
+                    for (const { repo } of shown) {
+                      if (allFolded) next.delete(repo.root)
+                      else next.add(repo.root)
+                    }
+                    return next
+                  })
+                }
               >
                 <FoldIcon size={15} />
-                {allFolded ? '全部展开' : '全部收起'}
               </button>
             </div>
           </div>
-          <nav ref={list}>
-            {projects.map((project) => {
-              const { repo, source, index, pinned } = project
-              const collapsed = fold.has(repo.root),
-                group = groups[index]
-              const pending = pendingByRepo.get(repo) ?? 0
-              const pinLabel = pinned ? '取消置顶' : '置顶项目'
-              return (
-                <section key={source.root}>
-                  <div className="repo">
-                    <button
-                      className={
-                        popup === 'context' && context?.repo.root === repo.root && !context?.item
-                          ? 'repoName menu-active'
-                          : 'repoName'
-                      }
-                      {...menuTrigger(repo, menu)}
-                      title={repo.root}
-                      aria-expanded={!collapsed}
-                      onClick={() => {
-                        const next = new Set(fold)
-                        if (collapsed) next.delete(repo.root)
-                        else next.add(repo.root)
-                        setFold(next)
-                      }}
-                    >
-                      {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                      <FolderGit2 size={16} />
-                      <strong>{name(repo.root)}</strong>
-                      <span className="grow" />
-                      <span>{pending} 待审</span>
-                    </button>
-                    <button
-                      className="icon pin-project"
-                      title={pinLabel}
-                      aria-label={pinLabel + ' · ' + name(repo.root)}
-                      aria-pressed={pinned}
-                      onClick={() => pinProject(project)}
-                    >
-                      <Pin size={14} fill={pinned ? 'currentColor' : 'none'} />
-                    </button>
-                    {!sample && (
+          <div className="project-lists">
+            <nav ref={list} aria-label="工作中项目">
+              {!shown.length && (
+                <div className="project-empty">
+                  {!working.length ? '暂无工作中项目' : checking ? '正在读取项目…' : '没有匹配的工作中项目'}
+                </div>
+              )}
+              {shown.map((project) => {
+                const { repo, source, index, pinned } = project
+                const collapsed = fold.has(repo.root),
+                  group = groups[index]
+                const pending = pendingByRepo.get(repo) ?? 0
+                const pinLabel = pinned ? '取消置顶' : '置顶项目'
+                return (
+                  <section key={source.root} data-source={source.root} data-current={repo === current}>
+                    <div className={restoredRoot === source.root ? 'repo just-restored' : 'repo'}>
                       <button
-                        className="icon remove"
-                        title="移出工作台"
-                        onClick={() => setPopup('remove:' + source.root)}
+                        className={
+                          popup === 'context' && context?.repo.root === repo.root && !context?.item
+                            ? 'repoName menu-active'
+                            : 'repoName'
+                        }
+                        {...menuTrigger(repo, menu)}
+                        title={repo.root}
+                        aria-expanded={!collapsed}
+                        onClick={() => {
+                          const next = new Set(fold)
+                          if (collapsed) next.delete(repo.root)
+                          else next.add(repo.root)
+                          setFold(next)
+                        }}
                       >
-                        <X size={14} />
+                        {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                        <FolderGit2 size={16} />
+                        <strong>{name(repo.root)}</strong>
+                        <span className="grow" />
+                        <span>{pending} 待审</span>
                       </button>
-                    )}
-                  </div>
-                  {!repo.error && !sample && <ProjectStatus repo={repo} />}
-                  {!collapsed && (
-                    <>
-                      <div className="base">
-                        <button
-                          className="current-branch"
-                          title={repo.error ? '仓库未连接' : '切换分支 · ' + repo.branch}
-                          aria-label={'切换分支 · ' + name(repo.root) + ' · ' + repo.branch}
-                          aria-haspopup="dialog"
-                          disabled={!!repo.error || !repo.branch}
-                          onClick={() => openEntry({ path: repo.root, mode: 'branches' })}
-                        >
-                          <GitBranch size={12} />
-                          <span>{repo.branch || '未连接'}</span>
-                          <ChevronDown size={11} />
-                        </button>
-                        <span>对比</span>
-                        {sample ? (
-                          <b>{repo.base}</b>
+                      <button
+                        className="icon pin-project"
+                        title={pinLabel}
+                        aria-label={pinLabel + ' · ' + name(repo.root)}
+                        aria-pressed={pinned}
+                        onClick={() => pinProject(project)}
+                      >
+                        <Pin size={14} fill={pinned ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        className="icon project-more"
+                        aria-haspopup="menu"
+                        title={'更多操作 · ' + name(repo.root)}
+                        onClick={(e) => {
+                          const anchor = e.currentTarget,
+                            rect = anchor.getBoundingClientRect()
+                          menu({ repo, anchor, x: rect.left, y: rect.bottom + 3 })
+                        }}
+                      >
+                        <Ellipsis size={16} />
+                      </button>
+                    </div>
+                    {!repo.error && !sample && <ProjectStatus repo={repo} />}
+                    {!collapsed && (
+                      <>
+                        <div className="base">
+                          <button
+                            className="current-branch"
+                            title={repo.error ? '仓库未连接' : '切换分支 · ' + repo.branch}
+                            aria-label={'切换分支 · ' + name(repo.root) + ' · ' + repo.branch}
+                            aria-haspopup="dialog"
+                            disabled={!!repo.error || !repo.branch}
+                            onClick={() => openEntry({ path: repo.root, mode: 'branches' })}
+                          >
+                            <GitBranch size={12} />
+                            <span>{repo.branch || '未连接'}</span>
+                            <ChevronDown size={11} />
+                          </button>
+                          <span>对比</span>
+                          {sample ? (
+                            <b>{repo.base}</b>
+                          ) : (
+                            <BasePicker
+                              value={source.base}
+                              base={repo.base}
+                              refs={repo.refs}
+                              onChange={(base) => {
+                                if (base !== source.base)
+                                  changeSources(
+                                    sources.map((s) => (s.root === source.root ? { ...s, base } : s)),
+                                  )
+                              }}
+                            />
+                          )}
+                        </div>
+                        {repo.error ? (
+                          <div className="warning">{repo.error}</div>
+                        ) : group.files.length === 0 ? (
+                          <div className="noItems">{repo.files.length ? '没有匹配的文件' : '没有改动'}</div>
                         ) : (
-                          <BasePicker
-                            value={source.base}
-                            base={repo.base}
-                            refs={repo.refs}
-                            onChange={(base) => {
-                              if (base !== source.base)
-                                changeSources(
-                                  sources.map((s) => (s.root === source.root ? { ...s, base } : s)),
-                                )
+                          <FileTree
+                            key={JSON.stringify([repo.root, filter, query, flat])}
+                            tree={group}
+                            folderMenu={
+                              !sample ? (folder, position) => menu({ ...position, repo, folder }) : undefined
+                            }
+                            limit={120}
+                            revealId={cur?.repo === repo ? revealFile : 0}
+                            active={!hidden && cur?.repo === repo ? file.path : undefined}
+                            count={(dir) => {
+                              const pending = dir.end - dir.start - dir.ready
+                              return pending ? pending + ' 待审' : dir.ready + ' 已审'
+                            }}
+                            renderFile={(x, depth) => {
+                              const f = x.file
+                              return (
+                                <button
+                                  key={x.key}
+                                  {...menuTrigger(repo, menu, x)}
+                                  className={'file tree-leaf ' + (key === x.key ? 'selected' : '')}
+                                  style={{ paddingLeft: indent(depth) + 4 }}
+                                  aria-current={key === x.key ? 'true' : undefined}
+                                  title={f.path + ' · ' + labels[f.kind] + (f.staged ? ' · 已暂存' : '')}
+                                  onClick={() => jump(x)}
+                                >
+                                  {f.issue ? (
+                                    <AlertCircle className="amber" size={16} />
+                                  ) : x.complete ? (
+                                    <CheckCircle2 className="green" size={16} />
+                                  ) : x.changed ? (
+                                    <RotateCcw className="amber" size={16} />
+                                  ) : (
+                                    <FileGlyph path={f.path} />
+                                  )}
+                                  <span className="fileText">
+                                    <strong>{name(f.path)}</strong>
+                                    <small>
+                                      {[
+                                        flat ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '',
+                                        f.staged && '暂存',
+                                        f.committed && '分支',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </small>
+                                  </span>
+                                  {x.changed && <small className="amber">复审</small>}
+                                  {annotatedKeys.has(x.key) && <MessageSquare size={13} />}
+                                  <span className={'kind ' + f.kind}>
+                                    {f.kind === 'U' ? '未跟踪' : f.kind}
+                                  </span>
+                                </button>
+                              )
                             }}
                           />
                         )}
-                      </div>
-                      {repo.error ? (
-                        <div className="warning">{repo.error}</div>
-                      ) : group.files.length === 0 ? (
-                        <div className="noItems">{repo.files.length ? '没有匹配的文件' : '没有改动'}</div>
-                      ) : (
-                        <FileTree
-                          key={JSON.stringify([repo.root, filter, query])}
-                          tree={group}
-                          limit={120}
-                          active={cur?.repo === repo ? file.path : undefined}
-                          count={(dir) => {
-                            const pending = dir.end - dir.start - dir.ready
-                            return pending ? pending + ' 待审' : dir.ready + ' 已审'
-                          }}
-                          renderFile={(x, depth) => {
-                            const f = x.file
-                            return (
-                              <button
-                                key={x.key}
-                                {...menuTrigger(repo, menu, x)}
-                                className={'file tree-leaf ' + (key === x.key ? 'selected' : '')}
-                                style={{ paddingLeft: indent(depth) + 4 }}
-                                title={f.path + ' · ' + labels[f.kind] + (f.staged ? ' · 已暂存' : '')}
-                                onClick={() => jump(x)}
-                              >
-                                {f.issue ? (
-                                  <AlertCircle className="amber" size={16} />
-                                ) : x.complete ? (
-                                  <CheckCircle2 className="green" size={16} />
-                                ) : x.changed ? (
-                                  <RotateCcw className="amber" size={16} />
-                                ) : (
-                                  <Square size={15} className="check" />
-                                )}
-                                <span className="fileText">
-                                  <strong>{name(f.path)}</strong>
-                                  <small>
-                                    {[f.staged && '暂存', f.committed && '分支'].filter(Boolean).join(' · ')}
-                                  </small>
-                                </span>
-                                {x.changed && <small className="amber">复审</small>}
-                                {notes.some((n) => n.key === x.key) && <MessageSquare size={13} />}
-                                <span className={'kind ' + f.kind}>{f.kind === 'U' ? '未跟踪' : f.kind}</span>
-                              </button>
-                            )
-                          }}
-                        />
-                      )}
-                    </>
-                  )}
-                  {popup === 'remove:' + source.root && (
-                    <Modal title="移出仓库" close={close}>
-                      <article>仅移除 {name(repo.root)} 在本软件里的记录和批注，磁盘文件保持原样。</article>
-                      <footer>
-                        <button onClick={close}>取消</button>
-                        <button
-                          className="outline"
-                          onClick={() => changeSources(sources.filter((s) => s.root !== source.root))}
-                        >
-                          移出
-                        </button>
-                      </footer>
-                    </Modal>
-                  )}
-                </section>
-              )
-            })}
-          </nav>
+                      </>
+                    )}
+                    {popup === 'remove:' + source.root && (
+                      <Modal title="移出仓库" close={close}>
+                        <article>仅移除 {name(repo.root)} 在本软件里的记录和批注，磁盘文件保持原样。</article>
+                        <footer>
+                          <button onClick={close}>取消</button>
+                          <button
+                            className="outline"
+                            onClick={() => changeSources(sources.filter((s) => s.root !== source.root))}
+                          >
+                            移出
+                          </button>
+                        </footer>
+                      </Modal>
+                    )}
+                  </section>
+                )
+              })}
+            </nav>
+            <ParkedProjects
+              key={needle}
+              projects={paused}
+              needle={needle}
+              expanded={!!memory.parkedOpen}
+              onExpand={(parkedOpen) => update({ ...live.current, parkedOpen })}
+              onRestore={restoreProject}
+              onImport={() =>
+                desktop ? setPopup('park-import') : say('请在 Mac 上打开 GitDesk.app 选择本地仓库')
+              }
+            />
+          </div>
+          <div className="progress" title="全部工作中仓库的审阅进度">
+            <span>已审阅</span>
+            <progress aria-label="审阅进度" value={done} max={all.length || 1} />
+            <b>
+              {done} / {all.length}
+            </b>
+          </div>
           <div className="asideBottom">
             {sample ? (
               <>
@@ -892,7 +1225,7 @@ function App() {
             ) : (
               <>
                 <Clock3 size={14} />
-                {checking ? '正在刷新…' : '上次刷新 ' + stamp}
+                {!working.length ? '已暂停扫描' : checking ? '正在刷新…' : '上次刷新 ' + stamp}
                 <span className="grow" />
                 {sources.length} 个仓库
               </>
@@ -900,17 +1233,7 @@ function App() {
           </div>
           <ResizeHandle pane="files" />
         </aside>
-        <main>
-          {sample && (
-            <div className="instruction">
-              <FlaskConical size={15} />
-              <b>示例仓库</b>审阅后点左下角「模拟 AI 再改」，或拖入自己的项目。
-              <span className="grow" />
-              <button onClick={() => add()}>
-                选择仓库 <ArrowRight size={14} />
-              </button>
-            </div>
-          )}
+        <main tabIndex={-1} aria-label="文件差异">
           {cur ? (
             <>
               {fromCommit === key && (
@@ -919,18 +1242,11 @@ function App() {
                   补充审阅
                   <span className="grow" />
                   <button onClick={() => openGit(true)}>返回提交</button>
-                  {!reviewed && (
-                    <button disabled={!detail || !!file.issue || !!err} onClick={() => accept(true)}>
-                      {view === 'work' && file.staged && !detail?.identical && !cur.indexOk
-                        ? '审阅并核对暂存'
-                        : '审阅并返回提交'}{' '}
-                      <ArrowRight size={14} />
-                    </button>
-                  )}
                 </div>
               )}
               <Viewer
-                key={key}
+                key={JSON.stringify([key, view, file.version, file.stageVersion])}
+                history={() => run('fileHistory')}
                 focusNote={focusNote?.key === key ? focusNote : undefined}
                 item={cur}
                 launcher={
@@ -971,8 +1287,13 @@ function App() {
                   <ChevronRight size={18} />
                 </button>
                 <span className="divider" />
-                <button className="lineHelp" onClick={() => setPopup('help')}>
-                  {detail?.bytes ? '可添加文件批注' : '点行号可批注'}
+                <button className="lower-action" onClick={() => run('notes')} title="反馈给 AI">
+                  <MessageSquare size={15} /> <span>反馈给 AI</span>
+                  {notes.length > 0 && <b>{notes.length}</b>}
+                </button>
+                <button className="lower-action" onClick={() => run('check')} title="提交前检查">
+                  <ClipboardCheck size={15} />
+                  <span>提交前检查</span>
                 </button>
                 <span className="grow" />
                 <button className="outline" onClick={() => annotate('文件')}>
@@ -992,37 +1313,155 @@ function App() {
                   ) : (
                     <>
                       <Check size={17} />
-                      {view === 'stage' ? '确认暂存内容' : '已审阅并下一个'}
+                      {view !== 'stage' && file.staged && !detail?.identical && !cur.indexOk
+                        ? '审阅并核对暂存'
+                        : view === 'stage' && !cur.approved
+                          ? '确认暂存内容'
+                          : fromCommit === key
+                            ? '审阅并返回提交'
+                            : view === 'stage'
+                              ? '确认暂存内容'
+                              : '已审阅并下一个'}
                       <kbd>⌘ ↵</kbd>
                     </>
                   )}
                 </button>
               </div>
             </>
-          ) : (
+          ) : !working.length ? (
             <div className="center">
-              <ShieldCheck size={38} />
-              <h2>
-                {checking
-                  ? '正在读取改动…'
-                  : gate.errors.length
-                    ? '有仓库未能读取'
-                    : filter === 'pending' && !gate.pending.length && !query
-                      ? '待审列表已清空'
-                      : all.length
-                        ? '没有匹配的文件'
-                        : '当前没有改动'}
-              </h2>
+              <FolderGit2 size={36} />
+              <h2>项目已全部暂放</h2>
+              <p>从左下方移回项目，即可继续审阅。</p>
               <button
                 className="outline"
                 onClick={() => {
                   setQuery('')
-                  setFilter('all')
-                  refresh(sources, true)
+                  hide(false)
+                  update({ ...live.current, parkedOpen: true })
+                  requestAnimationFrame(() =>
+                    document.querySelector<HTMLButtonElement>('.park-toggle')?.focus(),
+                  )
                 }}
               >
-                刷新并显示全部
+                查看暂放项目
               </button>
+            </div>
+          ) : (
+            <div className="center">
+              {scopeErrors ? (
+                <AlertCircle size={36} />
+              ) : hasFilter && !emptyQueue ? (
+                <Search size={36} />
+              ) : (
+                <ShieldCheck size={38} />
+              )}
+              <h2 role="status">
+                {checking
+                  ? '正在读取改动…'
+                  : scopeErrors
+                    ? '有仓库未能读取'
+                    : noPending
+                      ? '待审文件已全部核对'
+                      : noRecheck
+                        ? filtered.some((x) => x.complete)
+                          ? '复审已完成'
+                          : '当前没有需要复审的文件'
+                        : filter === 'new' && !needle
+                          ? '没有未跟踪的文件'
+                          : hasFilter
+                            ? '没有匹配的文件'
+                            : '当前没有改动'}
+              </h2>
+              <p>
+                {scopeErrors
+                  ? '查看文件栏中的错误信息，处理后可重新读取。'
+                  : emptyQueue
+                    ? nextPending
+                      ? '还有 ' + pendingInScope.length + ' 个文件待审。'
+                      : filtered.length
+                        ? '可以查看提交前检查，核对批注和提交范围。'
+                        : '当前范围没有文件需要审阅。'
+                    : hasFilter
+                      ? '试试其他文件名，或清除搜索词和筛选条件。'
+                      : scope
+                        ? name(scope.root) + ' · ' + scope.branch
+                        : '查看提交记录，或检查工作中仓库的审阅状态。'}
+              </p>
+              <div className="empty-actions">
+                {emptyQueue && nextPending && (
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setFilter('pending')
+                      jump(nextPending)
+                    }}
+                  >
+                    继续待审 <ChevronRight size={15} />
+                  </button>
+                )}
+                {emptyQueue && !nextPending && (
+                  <button className="primary" onClick={() => run('check')}>
+                    <ClipboardCheck size={15} />
+                    提交前检查
+                  </button>
+                )}
+                {hasFilter && (
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      setQuery('')
+                      setFilter('all')
+                    }}
+                  >
+                    清除筛选
+                  </button>
+                )}
+                {scope && (
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      scopeTo('')
+                      setQuery('')
+                      setFilter('all')
+                    }}
+                  >
+                    显示全部仓库
+                  </button>
+                )}
+                {!hasFilter && !scopeErrors && current && (
+                  <button className="outline" onClick={() => run('history')}>
+                    查看历史
+                  </button>
+                )}
+                {scopeErrors > 0 && (
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      hide(false)
+                      setQuery('')
+                      setFilter('all')
+                    }}
+                  >
+                    查看文件栏
+                  </button>
+                )}
+                <button className="outline" disabled={checking} onClick={() => run('refresh')}>
+                  重新读取
+                </button>
+              </div>
+              <div className="empty-actions">
+                <button className="lower-action" onClick={() => run('notes')}>
+                  <MessageSquare size={15} />
+                  反馈给 AI {notes.length || ''}
+                </button>
+                {(!emptyQueue || nextPending) && (
+                  <button className="lower-action" onClick={() => run('check')}>
+                    <ClipboardCheck size={15} />
+                    提交前检查
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </main>
@@ -1048,9 +1487,32 @@ function App() {
           }}
         />
       )}
+      {popup === 'clone' && <CloneProject added={cloned} close={close} />}
+      {popup === 'park-import' && <ParkedImport memory={memory} close={close} apply={importParked} />}
       {popup === 'help' && (
-        <Modal title="怎样审阅 AI 的改动" close={close}>
+        <Modal title="快捷键与帮助" close={close}>
           <article className="help">
+            <div className="key-guide">
+              {[
+                ['⌘ P', '快速打开文件'],
+                ['⌘ ⇧ P', '查找操作'],
+                ['⌘ B', '显示或隐藏文件栏'],
+                ['⌘ L', '提交历史'],
+                ['⌘ K', '提交改动'],
+                ['⌘ ⇧ K', '推送分支'],
+                ['⌘ F', '筛选文件'],
+                ['⌘ ⇧ F', '查找代码'],
+                ['J / K', '下一个 / 上一个文件'],
+                ['[ / ]', '上一处 / 下一处改动'],
+                ['C', '添加批注'],
+                ['⌘ ↵', '审阅并继续'],
+              ].map(([key, label]) => (
+                <span key={key}>
+                  <kbd>{key}</kbd>
+                  {label}
+                </span>
+              ))}
+            </div>
             <b>1　添加仓库</b>
             <p>
               把一个或多个项目根目录拖到窗口里。仓库名下可以切换比较基准，选 HEAD
@@ -1071,6 +1533,12 @@ function App() {
               请暂停 AI 写入。点击「提交前检查 → 去提交」或按 ⌘
               K，按目录或文件勾选，审阅可选，预览并确认。提交后可以单独推送。合并时请先切换到目标分支，再选来源。
             </p>
+            <b>4　查历史和合并来源</b>
+            <p>
+              按 ⌘ L 打开历史。按日期查整个范围，⌘ F 搜索已加载的标题、人员、时间或提交号。
+              「合并」可分别查看每个来源带入的提交，点「所在分支」里的分支名可追溯合入点。
+              连续为两条提交点「比较」即可对照文件，Esc 逐层返回。
+            </p>
           </article>
         </Modal>
       )}
@@ -1087,7 +1555,15 @@ function App() {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.metaKey && e.key === 'Enter') saveNote()
+                if (
+                  (e.metaKey || e.ctrlKey) &&
+                  e.key === 'Enter' &&
+                  !e.nativeEvent.isComposing &&
+                  !e.repeat
+                ) {
+                  e.preventDefault()
+                  saveNote()
+                }
               }}
             />
           </article>
@@ -1100,60 +1576,36 @@ function App() {
         </Modal>
       )}
       {popup === 'notes' && (
-        <Modal title={'反馈给 AI · ' + notes.length} close={close}>
-          <article>
-            {!records.length ? (
-              <p>点代码行号或「添加批注」，就能把多份文件的问题整理到这里。</p>
-            ) : (
-              records.map((n) => (
-                <div className={'note ' + (n.resolved ? 'resolved' : '')} key={n.id}>
-                  <div className="grow">
-                    <button className="link" onClick={() => locate(n)}>
-                      {name(n.root)} / {n.path}
-                    </button>
-                    <small>
-                      {n.branch} · {n.location}
-                      {n.resolved ? ' · 已解决' : ''}
-                    </small>
-                    <p>{n.body}</p>
-                  </div>
-                  <button
-                    className="resolve"
-                    onClick={() =>
-                      update({
-                        ...memory,
-                        notes: records.map((r) => (r.id === n.id ? { ...r, resolved: !r.resolved } : r)),
-                      })
-                    }
-                  >
-                    {n.resolved ? '重新打开' : '标为解决'}
-                  </button>
-                  <button
-                    title="移除批注"
-                    className="icon"
-                    onClick={() => update({ ...memory, notes: records.filter((a) => a.id !== n.id) })}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              ))
-            )}
-          </article>
-          <footer>
-            <span className="hint">只复制未解决的批注和位置</span>
-            <button className="primary" disabled={!notes.length} onClick={copy}>
-              <Copy size={16} />
-              复制反馈
-            </button>
-          </footer>
-        </Modal>
+        <ReviewNotes
+          records={records}
+          open={notes.length}
+          current={key}
+          {...{ copy, locate, close }}
+          save={(note, remove) => {
+            const state = live.current
+            const notes = remove
+              ? state.notes.filter((n) => n.id !== note.id)
+              : state.notes.map((n) => (n.id === note.id ? note : n))
+            update({ ...state, notes }, undefined, state)
+          }}
+        />
       )}
       {popup === 'context' && context && (
         <RepoMenu
           target={context}
+          onRollback={!sample ? () => setPopup('rollback') : undefined}
+          onRemove={
+            !sample && menuProject && !context.item
+              ? () => {
+                  setContext(undefined)
+                  setPopup('remove:' + menuProject.source.root)
+                }
+              : undefined
+          }
           close={close}
           open={openEntry}
           pinned={menuProject?.pinned}
+          onPark={menuProject && !context.item ? () => parkProject(menuProject) : undefined}
           onPin={menuProject && !context.item ? () => pinProject(menuProject) : undefined}
           onTool={
             menuProject && !sample && !context.item && !context.repo.error
@@ -1165,100 +1617,60 @@ function App() {
           }
         />
       )}
-      {popup === 'git' && (
-        <GitPanel
-          drafts={commitDrafts.current}
-          commitAi={memory.commitAi}
-          setCommitAi={(commitAi) => update({ ...live.current, commitAi }, '模型设置已保存')}
-          reviews={reviews}
-          all={all}
-          notes={notes}
-          sample={sample}
-          entry={entry}
-          initialPath={entry?.path || cur?.repo.root || reviews[0]?.root || ''}
+      {popup === 'rollback' && context && rollbackScope && (
+        <Rollback
+          repo={context.repo}
+          scope={rollbackScope}
           saved={() => saving}
-          saveError={saveError}
           close={close}
-          review={(x, scope) => {
-            setEntry({ mode: 'commit', path: x.repo.root, file: scope })
-            setFromCommit(x.key)
-            jump(x, x.file.staged && x.approved && !x.indexOk, true)
-          }}
-          refresh={() => refresh(sources, true)}
+          refresh={() => void refresh(sources, true)}
         />
       )}
+      {popup === 'git' && (
+        <Suspense
+          fallback={
+            <div className="opening-git" role="status">
+              正在打开 Git 操作…
+            </div>
+          }
+        >
+          <GitPanel
+            drafts={commitDrafts.current}
+            sampleContent={sample ? example.content : undefined}
+            favorites={memory.branchFavorites}
+            saveFavorites={(root, refs) => {
+              const data = live.current
+              update({ ...data, branchFavorites: { ...data.branchFavorites, [root]: refs } })
+            }}
+            commitAi={memory.commitAi}
+            setCommitAi={(commitAi) => update({ ...live.current, commitAi }, '模型设置已保存')}
+            reviews={reviews}
+            all={all}
+            notes={notes}
+            sample={sample}
+            entry={entry}
+            initialPath={entry?.path || current?.root || reviews[0]?.root || ''}
+            saved={() => saving}
+            saveError={saveError}
+            close={close}
+            review={(x, scope) => {
+              setEntry({ mode: 'commit', path: x.repo.root, file: scope, focus: candidateId(x) })
+              setFromCommit(x.key)
+              jump(x, x.file.staged && x.approved && !x.indexOk, true)
+            }}
+            refresh={() => refresh(sources, true)}
+          />
+        </Suspense>
+      )}
       {popup === 'check' && (
-        <Modal title={sample ? '提交前检查 · 示例' : '提交前检查'} close={close}>
-          <article>
-            {checking ? (
-              <p>正在重新读取仓库…</p>
-            ) : (
-              <>
-                <h3>
-                  {gate.errors.length
-                    ? '部分仓库未读取，无法完整检查'
-                    : !gate.staged.length
-                      ? '没有暂存文件，可直接勾选工作区改动'
-                      : gate.clear
-                        ? '当前暂存内容已核对'
-                        : '仍有项目需要确认'}
-                </h3>
-                <p className="hint">
-                  检查时点 {stamp}　已暂存 {gate.staged.length} 个，暂存待审 {gate.unchecked.length}{' '}
-                  个，未跟踪 {all.filter((x) => x.file.kind === 'U').length} 个。
-                </p>
-                {gate.errors.map((r) => (
-                  <p className="warning" key={r.root}>
-                    {name(r.root)} · {r.error}
-                  </p>
-                ))}
-                {gate.sensitive.map((r) => (
-                  <p className="warning" key={r.root}>
-                    {name(r.root)} 位于 {r.branch}，请确认提交分支。
-                  </p>
-                ))}
-                {!!notes.length && <p>剩余 {notes.length} 条批注，请确认是否已处理。</p>}
-                {all
-                  .filter((x) => !x.complete || x.file.unstaged || x.file.staged)
-                  .map((x) => (
-                    <button
-                      className="audit"
-                      key={x.key}
-                      onClick={() => jump(x, x.file.staged && !x.indexOk, true)}
-                    >
-                      <span>
-                        {name(x.repo.root)} / {x.file.path}
-                      </span>
-                      <b>
-                        {[
-                          x.file.issue
-                            ? x.file.kind === '!'
-                              ? '冲突'
-                              : '无法读取'
-                            : !x.approved
-                              ? '待审'
-                              : '',
-                          x.file.staged ? (x.indexOk ? '暂存已审' : '暂存待审') : '',
-                          x.file.kind === 'U' ? '未跟踪' : x.file.unstaged ? '有未暂存改动' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </b>
-                    </button>
-                  ))}
-              </>
-            )}
-          </article>
-          <footer>
-            <span className="hint">审阅进度供参考，可以直接勾选提交。</span>
-            <button className="primary" onClick={close}>
-              返回审阅
-            </button>
-            <button className="primary" disabled={checking || !reviews.length} onClick={() => openGit()}>
-              去提交 <ArrowRight size={15} />
-            </button>
-          </footer>
-        </Modal>
+        <Precheck
+          {...{ gate, all, stamp, sample, checking, close, jump }}
+          available={!!reviews.length}
+          paused={paused.length}
+          notes={notes.length}
+          commit={() => openGit()}
+          showNotes={() => setPopup('notes')}
+        />
       )}
     </div>
   )

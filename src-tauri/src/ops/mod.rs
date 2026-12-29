@@ -3,20 +3,26 @@ pub mod attribution;
 mod branch;
 mod command;
 mod commit;
+pub use commit::candidate_diff;
 mod conflict;
 pub mod editor;
 pub mod feedback;
 mod gitlab;
 pub use gitlab::open_mr;
 pub mod hunks;
+pub mod journal;
 mod launch;
 pub mod provider;
+mod pull;
+mod push_sync;
 mod remote;
+mod rollback;
 pub mod terminal;
 use conflict::{Conflict, Resolution};
 #[cfg(test)]
 mod tests;
-use crate::repo::{hash, verify_oid, Result};
+use crate::repo::{hash, important, verify_oid, Result};
+pub use command::clone::{clone_project, Clones};
 pub use command::Failure;
 use command::Repository;
 use serde::{Deserialize, Serialize};
@@ -82,11 +88,17 @@ pub struct Pick {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
+    Rollback {
+        files: Vec<Pick>,
+        head: bool,
+        remove: Vec<String>,
+    },
     MergeRequest(gitlab::Draft),
     CommitAndPush {
         files: Vec<Pick>,
         message: String,
         remote: String,
+        target: String,
     },
     Commit {
         files: Vec<Pick>,
@@ -95,7 +107,12 @@ pub enum Action {
     Review {
         files: Vec<Pick>,
     },
+    PushMerge {
+        route: push_sync::Route,
+        resolution: Option<push_sync::Answer>,
+    },
     Suggest {
+        push: Option<push_sync::Route>,
         source: String,
         original: String,
         file: String,
@@ -103,6 +120,12 @@ pub enum Action {
     },
     Push {
         remote: String,
+        source: String,
+        target: String,
+    },
+    Pull {
+        remote: String,
+        source: String,
     },
     Fetch {
         remote: String,
@@ -120,6 +143,8 @@ pub enum Action {
     },
     Create {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     CherryPick {
         sha: String,
@@ -133,9 +158,13 @@ pub struct Request {
     pub action: Action,
 }
 #[derive(Serialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Revision {
     pub id: String,
+    pub parents: Vec<String>,
     pub date: String,
+    pub author_date: String,
+    pub committer: String,
     pub author: String,
     pub subject: String,
 }
@@ -144,8 +173,15 @@ pub struct Info {
     pub branch: String,
     pub head: String,
     pub refs: Vec<String>,
+    #[serde(rename = "refTips")]
+    pub ref_tips: HashMap<String, String>,
+    #[serde(rename = "refVersion")]
+    pub ref_version: String,
     pub remotes: Vec<String>,
+    pub upstream: Option<pull::Upstream>,
     pub history: Vec<Revision>,
+    #[serde(rename = "historyMore")]
+    pub history_more: bool,
     pub busy: bool,
 }
 #[derive(Serialize, Default, Debug)]
@@ -158,6 +194,9 @@ pub struct Preview {
     pub files: Vec<String>,
     pub commits: Vec<Revision>,
     pub protect: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<String>,
+    pub sync: bool,
     pub token: String,
     pub conflicts: Vec<Conflict>,
     #[serde(skip)]
@@ -188,7 +227,10 @@ fn refs(r: &Repository) -> Result<Vec<String>> {
     .collect())
 }
 fn resolve(r: &Repository, source: &str) -> Result<String> {
-    if !refs(r)?.iter().any(|s| s == source) {
+    resolve_known(r, source, &refs(r)?)
+}
+fn resolve_known(r: &Repository, source: &str, known: &[String]) -> Result<String> {
+    if !known.iter().any(|s| s == source) {
         return Err("所选分支已变化，请刷新。".into());
     }
     let id = r.run(&["rev-parse", "--verify", &format!("{source}^{{commit}}")])?;
@@ -198,6 +240,15 @@ fn resolve(r: &Repository, source: &str) -> Result<String> {
     Ok(id)
 }
 fn log_entries(r: &Repository, range: &str, path: Option<&str>) -> Result<Vec<Revision>> {
+    let limit = if path.is_some() { "-1" } else { "-40" };
+    read_revisions(r, &[limit], &[range], path)
+}
+fn read_revisions(
+    r: &Repository,
+    options: &[&str],
+    commits: &[&str],
+    path: Option<&str>,
+) -> Result<Vec<Revision>> {
     // NUL separates columns even when a name or subject contains a tab.
     let mut args = vec![
         "log",
@@ -205,30 +256,51 @@ fn log_entries(r: &Repository, range: &str, path: Option<&str>) -> Result<Vec<Re
         "--no-show-signature",
         "--no-notes",
         "--no-ext-diff",
-        if path.is_some() {
-            "--max-count=1"
-        } else {
-            "--max-count=40"
-        },
-        "--format=%H%x00%as%x00%an%x00%s",
-        range,
-        "--",
+        "--no-textconv",
+        "--format=%H%x00%P%x00%cI%x00%aI%x00%cn%x00%an%x00%s",
     ];
+    args.extend_from_slice(options);
+    // Pass large sets of pinned branch tips over stdin to avoid the macOS
+    // argument length limit. Never parse expressions or flags from stdin.
+    let input = if commits.len() > 32 {
+        if !commits.iter().all(|id| verify_oid(id)) {
+            return Err(STALE.into());
+        }
+        args.push("--stdin");
+        Some((commits.join("\n") + "\n").into_bytes())
+    } else {
+        args.extend_from_slice(commits);
+        None
+    };
+    args.push("--");
     if let Some(file) = path {
         args.push(file);
     }
-    let output = r.run(&args)?;
+    let output = r.call(&args, None, input)?.checked()?;
     Ok(output
         .lines()
         .filter_map(|line| {
-            let mut cols = line.splitn(4, '\0');
+            let mut cols = line.splitn(7, '\0');
             let id = cols.next()?.to_string();
+            if !verify_oid(&id) {
+                return None;
+            }
+            let parents = cols
+                .next()?
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect();
             let date = cols.next()?.to_string();
+            let author_date = cols.next()?.to_string();
+            let committer = cols.next()?.chars().take(128).collect();
             let author = cols.next()?.chars().take(128).collect();
             let subject = cols.next()?.chars().take(255).collect();
             Some(Revision {
                 id,
+                parents,
                 date,
+                author_date,
+                committer,
                 author,
                 subject,
             })
@@ -240,23 +312,42 @@ fn history(r: &Repository, range: &str) -> Result<Vec<Revision>> {
 }
 pub fn info(access: &Access, path: &str, source: &str) -> Result<Info> {
     let r = access.open(path)?;
-    let branch = r.branch()?;
-    let head = r.head()?;
+    // Read the branch tips in the same process as their names, never per row.
+    let snapshot = journal::branch_snapshot(&r, None)?;
+    let ref_version = snapshot.version()?;
+    let journal::BranchSnapshot {
+        tips,
+        current,
+        upstream,
+    } = snapshot;
+    let (branch, head) = match current {
+        Some(pair) => pair,
+        None => (r.branch()?, r.head()?), // unborn branch or detached HEAD
+    };
+    let refs: Vec<_> = tips.keys().cloned().collect();
+    let ref_tips = tips.into_iter().collect();
     let id = if source.is_empty() {
         head.clone()
     } else {
-        resolve(&r, source)?
+        resolve_known(&r, source, &refs)?
     };
-    let history = if id.is_empty() {
-        vec![]
+    let page = if id.is_empty() {
+        journal::Page {
+            commits: vec![],
+            more: false,
+        }
     } else {
-        history(&r, &id)?
+        journal::read_page(&r, &[&id], None, 0, journal::Mode::All, None)?
     };
     Ok(Info {
+        upstream,
         branch,
         head,
-        history,
-        refs: refs(&r)?,
+        history: page.commits,
+        history_more: page.more,
+        refs,
+        ref_tips,
+        ref_version,
         remotes: remote::names(&r)?,
         busy: r.require_idle().is_err(),
     })
@@ -279,15 +370,7 @@ fn paths(r: &Repository, old: &str, new: &str) -> Result<Vec<String>> {
 }
 fn integrate(r: &Repository, p: &mut Preview, source: &str, pick: bool) -> Result<()> {
     r.clean()?;
-    let mut args = vec![
-        "-c",
-        "merge.conflictStyle=diff3",
-        "merge-tree",
-        "--write-tree",
-        "-z",
-        "--no-messages",
-    ];
-    let option;
+    let mut option = None;
     if pick {
         if !verify_oid(source) {
             return Err("提交 ID 无效。".into());
@@ -296,8 +379,7 @@ fn integrate(r: &Repository, p: &mut Preview, source: &str, pick: bool) -> Resul
         if !verify_oid(&parent) {
             return Err("请选择只有一个父提交的普通提交。".into());
         }
-        option = format!("--merge-base={parent}");
-        args.push(&option);
+        option = Some(format!("--merge-base={parent}"));
         p.other = source.into();
         p.commits = history(r, &format!("{source}^!"))?;
         p.summary = format!(
@@ -341,7 +423,21 @@ fn integrate(r: &Repository, p: &mut Preview, source: &str, pick: bool) -> Resul
         );
         p.commits = history(r, &format!("{}..{}", p.head, p.other))?;
     }
-    args.extend(["HEAD", p.other.as_str()]);
+    merge_tree(r, p, option.as_deref(), "HEAD")
+}
+fn merge_tree(r: &Repository, p: &mut Preview, base: Option<&str>, left: &str) -> Result<()> {
+    let pick = base.is_some();
+    let mut args = vec![
+        "-c",
+        "merge.conflictStyle=diff3",
+        "merge-tree",
+        "--write-tree",
+        "-z",
+        "--no-messages",
+    ];
+
+    args.extend(base);
+    args.extend([left, p.other.as_str()]);
     let result = r.call(&args, None, None)?;
     if !matches!(result.code, 0 | 1) {
         return Err("无法模拟合并。请检查共同祖先以及系统 Git 的 merge-tree 支持。".into());
@@ -391,18 +487,19 @@ fn plan(r: &Repository, access: &Access, q: &Request, api: &impl gitlab::Api) ->
     if head.is_empty()
         && !matches!(
             q.action,
-            Action::Commit { .. } | Action::CommitAndPush { .. } | Action::Fetch { .. }
+            Action::Commit { .. }
+                | Action::CommitAndPush { .. }
+                | Action::Fetch { .. }
+                | Action::Rollback { head: false, .. }
         )
     {
         return Err("请先创建首个提交。".into());
     }
-    let protect = matches!(
-        branch.as_str(),
-        "main" | "master" | "test" | "develop-all" | "pre"
-    ) && !matches!(
-        q.action,
-        Action::Switch { .. } | Action::Create { .. } | Action::Fetch { .. }
-    );
+    let protect = important(&branch)
+        && !matches!(
+            q.action,
+            Action::Switch { .. } | Action::Create { .. } | Action::Fetch { .. }
+        );
     let mut p = Preview {
         target: branch.clone(),
         branch,
@@ -411,14 +508,19 @@ fn plan(r: &Repository, access: &Access, q: &Request, api: &impl gitlab::Api) ->
         ..Default::default()
     };
     match &q.action {
+        Action::Rollback {
+            files,
+            head,
+            remove,
+        } => rollback::plan(r, access, &mut p, files, *head, remove)?,
         Action::MergeRequest(d) => gitlab::plan(api, r, &mut p, d)?,
         Action::Commit { files, message } | Action::CommitAndPush { files, message, .. } => {
             if message.trim().is_empty() || message.len() > 16384 || message.contains('\0') {
                 return Err("请填写有效的提交说明。".into());
             }
             (p.selected, p.files) = commit::selection(r, access, files)?;
-            if let Action::CommitAndPush { remote, .. } = &q.action {
-                remote::plan_push(r, remote, &mut p, true)?;
+            if let Action::CommitAndPush { remote, target, .. } = &q.action {
+                remote::plan_push(r, remote, target, &mut p, true)?;
             } else {
                 p.summary = format!(
                     "在 {} 本地提交勾选的 {} 个文件，其他改动和暂存保留。",
@@ -428,7 +530,27 @@ fn plan(r: &Repository, access: &Access, q: &Request, api: &impl gitlab::Api) ->
             }
         }
         Action::Review { .. } | Action::Suggest { .. } => return Err(STALE.into()),
-        Action::Push { remote: n } => remote::plan_push(r, n, &mut p, false)?,
+        Action::Push {
+            remote,
+            source,
+            target,
+        } => {
+            // The request pins the checkout. For a standalone push, the plan
+            // also pins the selected local branch and its exact commit.
+            if source != &p.branch {
+                p.head = remote::local_tip(r, source)?;
+                p.branch.clone_from(source);
+            }
+            remote::plan_push(r, remote, target, &mut p, false)?;
+        }
+        Action::PushMerge { route, resolution } => {
+            p = push_sync::review(r, route)?;
+            let Some(answer) = resolution else {
+                return Ok(p);
+            };
+            push_sync::resolve(&mut p, route, answer)?;
+        }
+        Action::Pull { remote, source } => pull::plan(r, remote, source, &mut p)?,
         Action::Fetch { remote: n } => remote::plan_fetch(r, n, &mut p)?,
         Action::Merge { source } => integrate(r, &mut p, source, false)?,
         Action::Resolve {
@@ -464,7 +586,7 @@ fn plan(r: &Repository, access: &Access, q: &Request, api: &impl gitlab::Api) ->
         }
         Action::CherryPick { sha } => integrate(r, &mut p, sha, true)?,
         Action::Switch { source } => branch::plan(r, &mut p, source)?,
-        Action::Create { name } => {
+        Action::Create { name, source } => {
             if name.is_empty()
                 || name.starts_with('-')
                 || name == "HEAD"
@@ -481,11 +603,30 @@ fn plan(r: &Repository, access: &Access, q: &Request, api: &impl gitlab::Api) ->
                 return Err("请输入尚未使用的有效本地分支名。".into());
             }
             p.target = name.clone();
-            p.other = p.head.clone();
-            p.summary = format!(
-                "从当前提交 {} 新建并切换到 {name}，保留现有改动。",
-                &p.head[..10]
-            );
+            if let Some(source) = source {
+                r.clean()?;
+                p.other = if verify_oid(source) {
+                    journal::verify_commit(r, source)?;
+                    source.clone()
+                } else {
+                    resolve(r, source)?
+                };
+                p.files = paths(r, &p.head, &p.other)?;
+                let label = source
+                    .strip_prefix("refs/heads/")
+                    .or_else(|| source.strip_prefix("refs/remotes/"))
+                    .unwrap_or("所选提交");
+                p.summary = format!(
+                    "从 {label}（{}）新建并切换到 {name}，更新工作区，不设置上游。",
+                    &p.other[..10]
+                );
+            } else {
+                p.other = p.head.clone();
+                p.summary = format!(
+                    "从当前提交 {} 新建并切换到 {name}，保留现有改动。",
+                    &p.head[..10]
+                );
+            }
         }
     }
     p.token =
@@ -505,6 +646,13 @@ pub fn preview(access: &Access, q: &Request) -> Result<Preview> {
 pub struct Receipt {
     message: String,
     push_error: Option<String>,
+    pub merge: Option<MergePreview>,
+    pub push_conflict: Option<push_sync::Pending>,
+}
+#[derive(Serialize, Debug)]
+pub struct MergePreview {
+    pub source: String,
+    pub plan: Preview,
 }
 pub fn execute(
     access: &Access,
@@ -532,21 +680,27 @@ fn execute_with(
     let guard = if matches!(q.action, Action::MergeRequest(_)) {
         &p.target
     } else {
-        &p.branch
+        p.guard.as_ref().unwrap_or(&p.branch)
     };
     if p.protect && confirmation != guard {
         return Err("重要分支需要输入分支名确认。".into());
     }
-    if r.branch()? != p.branch || r.head()? != p.head {
+    if r.branch()? != q.branch || r.head()? != q.head {
         return Err(STALE.into());
     }
     // Resolve once per confirmed operation. Both halves of commit-and-push
     // share the same runtime even if the commit changes package.json.
-    if !matches!(q.action, Action::MergeRequest(_) | Action::Fetch { .. }) {
+    if !matches!(
+        q.action,
+        Action::MergeRequest(_) | Action::Fetch { .. } | Action::Rollback { .. }
+    ) {
         r.node = terminal::git_node(&r.dir, access.source(&q.path)?.node.as_deref())?;
     }
     let mut push_error = None;
+    let mut merge = None;
+    let mut push_conflict = None;
     let result: Result<String> = match &q.action {
+        Action::Rollback { head, .. } => rollback::execute(&r, &p, *head),
         Action::MergeRequest(d) => gitlab::execute(api, &r, &p, d),
         Action::Commit { message, .. } | Action::CommitAndPush { message, .. } => {
             // Push only the verified commit ID, never a freshly resolved HEAD.
@@ -557,9 +711,9 @@ fn execute_with(
                 &id[..10],
                 p.selected.len()
             );
-            if let Action::CommitAndPush { remote, .. } = &q.action {
+            if let Action::CommitAndPush { remote, target, .. } = &q.action {
                 p.head = id;
-                match remote::push_after_commit(&r, remote, &p) {
+                match remote::push_after_commit(&r, remote, target, &p, &mut push_conflict) {
                     Ok(done) => text.push_str(&done),
                     Err(reason) => {
                         push_error = Some(format!(
@@ -571,8 +725,40 @@ fn execute_with(
             Ok(text)
         }
         Action::Review { .. } | Action::Suggest { .. } => Err(STALE.into()),
-        Action::Push { remote: n } => remote::execute(&r, n, true, &p),
-        Action::Fetch { remote: n } => remote::execute(&r, n, false, &p),
+        Action::Push { remote, target, .. } => {
+            remote::execute_push(&r, remote, target, &p, &mut push_conflict)
+        }
+        Action::PushMerge { route, resolution } => {
+            push_sync::finish(&r, route, &p, Some(resolution.as_ref().ok_or(STALE)?))
+        }
+        Action::Pull { remote, source } => {
+            match pull::execute(&r, remote, source, &p)? {
+                pull::Outcome::Done(message) => Ok(message),
+                pull::Outcome::Diverged(source) => {
+                    // Use the regular merge preview, including its conflict editor token.
+                    let next = Request {
+                        action: Action::Merge {
+                            source: source.clone(),
+                        },
+                        ..q.clone()
+                    };
+                    let preview = plan(&r, access, &next, api)
+                        .map_err(|e| format!("已获取远端提交，未合并。{e}"))?;
+                    if preview.other != p.other {
+                        return Err(STALE.into());
+                    }
+                    merge = Some(MergePreview {
+                        source,
+                        plan: preview,
+                    });
+                    Ok(
+                        "本地与远端已分叉。已获取远端提交，请核对合并预览，尚未修改本地分支。"
+                            .into(),
+                    )
+                }
+            }
+        }
+        Action::Fetch { remote: n } => remote::execute_fetch(&r, n, &p),
         Action::Switch { .. } | Action::Create { .. } => branch::execute(&r, &p, &q.action),
         Action::Resolve { source, files, .. } => Ok(conflict::apply(&r, &p, source, files)?),
         Action::Merge { .. } | Action::CherryPick { .. } => {
@@ -636,5 +822,7 @@ fn execute_with(
     Ok(Receipt {
         message: result?,
         push_error,
+        push_conflict,
+        merge,
     })
 }

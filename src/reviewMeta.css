@@ -58,12 +58,12 @@
 }
 .legends b {
   font-weight: 500;
-  color: #284e85;
+  color: var(--text-link, #284e85);
   flex: 0 1 auto;
 }
 .legends small {
   font-size: 11px;
-  color: #815314;
+  color: var(--caution, #815314);
 }
 .line-history {
   position: fixed;

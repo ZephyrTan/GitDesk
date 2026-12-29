@@ -1,4 +1,5 @@
 mod checks;
+pub(super) mod clone;
 mod diagnostic;
 use crate::repo::{command, root, verify_oid, Result};
 pub use checks::Failure;
@@ -16,6 +17,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 pub(super) struct Repository {
     pub dir: PathBuf,
     pub git_dir: PathBuf,
+    pub shallow: bool,
     pub node: Option<PathBuf>,
 }
 pub(super) struct Output {
@@ -54,16 +56,32 @@ impl Repository {
         let mut r = Self {
             dir: root(path)?,
             git_dir: PathBuf::new(),
+            shallow: false,
             node: None,
         };
-        r.git_dir = r.run(&["rev-parse", "--absolute-git-dir"])?.into();
+        let metadata = r.run(&[
+            "rev-parse",
+            "--is-shallow-repository",
+            "--absolute-git-dir",
+            "--show-toplevel",
+        ])?;
+        let (shallow, paths) = metadata.split_once('\n').ok_or("无法读取仓库信息。")?;
+        r.shallow = shallow.parse().map_err(|_| "无法读取仓库信息。")?;
+        let (git_dir, top) = paths.split_once('\n').ok_or("无法验证项目根目录。")?;
+        // Paths may themselves contain newlines. Keep the original independent
+        // reads for ambiguous output rather than splitting a path incorrectly.
+        let checked_top;
+        let top = if top.contains('\n') {
+            r.git_dir = r.run(&["rev-parse", "--absolute-git-dir"])?.into();
+            checked_top = r.run(&["rev-parse", "--show-toplevel"])?;
+            checked_top.as_str()
+        } else {
+            r.git_dir = git_dir.into();
+            top
+        };
         if !r.git_dir.is_absolute()
             || !r.git_dir.is_dir()
-            || Path::new(&r.run(&["rev-parse", "--show-toplevel"])?)
-                .canonicalize()
-                .ok()
-                .as_ref()
-                != Some(&r.dir)
+            || Path::new(top).canonicalize().ok().as_ref() != Some(&r.dir)
         {
             return Err("无法验证项目根目录。".into());
         }
@@ -135,6 +153,9 @@ impl Repository {
             args.first(),
             Some(&"remote")
                 | Some(&"log")
+                | Some(&"rev-list")
+                | Some(&"diff-tree")
+                | Some(&"cat-file")
                 | Some(&"blame")
                 | Some(&"rev-parse")
                 | Some(&"status")

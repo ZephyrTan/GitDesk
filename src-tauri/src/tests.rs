@@ -376,3 +376,115 @@ fn scoped_scan_matches_reviewed_versions_and_only_returns_requested_files() {
         );
     }
 }
+
+#[test]
+fn parked_import_deduplicates_aliases_but_keeps_separate_worktrees() {
+    let base = fixture();
+    let temp = tempdir().unwrap();
+    let alias = temp.path().join("link");
+    symlink(base.path(), &alias).unwrap();
+    let work = temp.path().join("linked");
+    git(
+        base.path(),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            work.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let paths = |p: &Path| p.to_str().unwrap().to_string();
+    let report = discover_projects(
+        vec![
+            paths(base.path()),
+            paths(&work),
+            paths(&work),
+            paths(temp.path()),
+        ],
+        false,
+        vec![paths(&alias)],
+    )
+    .unwrap();
+    assert_eq!(report.roots, vec![paths(&work.canonicalize().unwrap())]);
+    assert_eq!((report.duplicates, report.invalid), (2, 1));
+    let report = discover_projects(vec![paths(&alias), paths(base.path())], false, vec![]).unwrap();
+    assert_eq!(
+        report.roots,
+        vec![paths(&base.path().canonicalize().unwrap())]
+    );
+    assert_eq!(report.duplicates, 1);
+}
+
+#[test]
+fn parked_import_parent_checks_immediate_directories_only() {
+    let d = tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let p = |s: &str| root.join(s).to_str().unwrap().to_string();
+    for name in ["a", "b", "not-repo/nested", "broken/.git"] {
+        fs::create_dir_all(root.join(name)).unwrap()
+    }
+    for name in ["a", "b", "not-repo/nested"] {
+        git(&root.join(name), &["init", "-b", "main"])
+    }
+    symlink(root.join("not-repo/nested"), root.join("outside-link")).unwrap();
+    fs::write(root.join("ignore.txt"), "ignored").unwrap();
+    let report = discover_projects(vec![p("")], true, vec![p("a")]).unwrap();
+    assert_eq!(report.roots, vec![p("b")]);
+    assert_eq!((report.duplicates, report.invalid), (1, 2));
+    assert!(discover_projects(vec![p("missing")], true, vec![]).is_err());
+    assert!(discover_projects(vec![], true, vec![]).is_err());
+}
+
+#[test]
+fn parked_import_same_name_is_not_identity() {
+    let d = tempdir().unwrap();
+    let mut roots = vec![];
+    for side in ["east", "west"] {
+        let path = d
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(side)
+            .join("同名 目录");
+        fs::create_dir_all(&path).unwrap();
+        git(&path, &["init", "-b", "main"]);
+        roots.push(path.to_str().unwrap().to_string());
+    }
+    let report = discover_projects(roots.clone(), false, vec![]).unwrap();
+    assert_eq!(report.roots, roots);
+}
+
+#[test]
+fn parked_import_cost_for_mixed_parent() {
+    let t = tempdir().unwrap();
+    let parent = t.path().canonicalize().unwrap();
+    let mut existing = vec![];
+    for i in 0..100 {
+        let dir = parent.join(format!("project-{i:03}"));
+        fs::create_dir(&dir).unwrap();
+        if i < 80 {
+            git(&dir, &["init", "-b", "main"])
+        }
+        if i < 40 {
+            existing.push(dir.to_str().unwrap().to_owned());
+        }
+    }
+    let mut ms = vec![];
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        let report = discover_projects(
+            vec![parent.to_str().unwrap().to_owned()],
+            true,
+            existing.clone(),
+        )
+        .unwrap();
+        ms.push(start.elapsed().as_millis());
+        assert_eq!(
+            (report.roots.len(), report.duplicates, report.invalid),
+            (40, 40, 20)
+        );
+    }
+    ms.sort_unstable();
+    eprintln!("100 parked candidates x20 (40 new/40 duplicates/20 invalid): median {}ms p95 {}ms max {}ms",ms[9],ms[18],ms[19]);
+}

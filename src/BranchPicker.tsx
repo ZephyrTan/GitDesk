@@ -1,7 +1,40 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Cloud, GitBranch } from 'lucide-react'
-import { matchingBranches, switchChoices, type Info } from './git'
+import { ChevronDown, Cloud, Copy, GitBranch } from 'lucide-react'
+import { copyFeedback } from './clipboard'
+import { branchCompletion, matchingBranches } from './git'
 import './branches.css'
+
+export function BranchCopy({ name, label }: { name: string; label: string }) {
+  return (
+    <button
+      type="button"
+      className="branch-copy"
+      title={label + ' · ' + name}
+      aria-label={label}
+      disabled={!name}
+      onClick={() => {
+        void copyFeedback(name, '分支名已复制').catch(() => {
+          // copyFeedback displays a failure toast.
+        })
+      }}
+    >
+      <Copy size={13} />
+      复制
+    </button>
+  )
+}
+
+export function plainTab(e: React.KeyboardEvent<HTMLInputElement>) {
+  return (
+    e.key === 'Tab' &&
+    !e.shiftKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.nativeEvent.isComposing &&
+    e.nativeEvent.keyCode !== 229
+  )
+}
 
 type Option = { label: string; value: string; hint?: string; remote?: boolean }
 type Props = {
@@ -33,6 +66,7 @@ export function BranchSelect({
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
   const matches = useMemo(() => (open ? matchingBranches(options, query) : []), [options, query, open])
+  const completion = branchCompletion(matches, query, index)
   const current = editable ? value : (options.find((o) => o.value === value)?.label ?? value)
   function filter(s: string) {
     search(s)
@@ -47,10 +81,10 @@ export function BranchSelect({
       input.current?.select()
     }
   }
-  function choose(i: number) {
+  function choose(i: number, keepFocus = false) {
     if (disabled || !matches[i]) return
     show(false)
-    input.current?.blur()
+    if (!keepFocus) input.current?.blur()
     onChange(matches[i].value)
   }
   useEffect(() => {
@@ -120,7 +154,12 @@ export function BranchSelect({
           if (editable) onChange(s)
         }}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return
+          if (open && plainTab(e) && completion >= 0) {
+            e.preventDefault()
+            choose(completion, true)
+            return
+          }
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
           if (e.key === 'Escape' && open) {
             e.preventDefault()
             e.stopPropagation()
@@ -180,6 +219,7 @@ export function BranchSelect({
                 <Icon size={14} />
                 <span>{o.label}</span>
                 {o.hint && <small>{o.hint}</small>}
+                {i === completion && <kbd aria-hidden="true">Tab</kbd>}
               </div>
             )
           })}
@@ -187,45 +227,6 @@ export function BranchSelect({
         </div>
       )}
     </div>
-  )
-}
-export function BranchPicker({
-  info,
-  disabled,
-  onPreview,
-}: {
-  info?: Info
-  disabled: boolean
-  onPreview: (ref: string) => void
-}) {
-  const options = useMemo(
-    () =>
-      info
-        ? switchChoices(info).map(({ ref, label, source, remote }) => ({
-            label,
-            value: source,
-            remote,
-            hint: !remote ? '本地' : source === ref ? '新建并跟踪' : '切换同名本地',
-          }))
-        : [],
-    [info],
-  )
-  return (
-    <>
-      <div className="git-field">
-        切换分支
-        <BranchSelect
-          label="搜索本地或远端分支"
-          placeholder="搜索本地或远端分支"
-          options={options}
-          value=""
-          disabled={disabled}
-          autoOpen
-          onChange={onPreview}
-        />
-      </div>
-      <small>选择分支先预览，确认后才切换。远端列表来自本机记录，可在「获取远端」更新。</small>
-    </>
   )
 }
 export function BasePicker({
@@ -248,4 +249,65 @@ export function BasePicker({
     [base, refs],
   )
   return <BranchSelect label="选择比较基准" options={choices} value={value} onChange={onChange} />
+}
+
+export function BranchGuard({
+  plan,
+  confirmation,
+  setConfirmation,
+  subject = '当前',
+}: {
+  plan: { branch: string; token: string; guard?: string }
+  subject?: string
+  confirmation: string
+  setConfirmation: (v: string) => void
+}) {
+  const name = plan.guard ?? plan.branch
+  const guard = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    const input = guard.current
+    const content = input?.closest('.git-content')
+    if (!input || !content) return
+    // A short preview is ready for Tab straight away. Don't scroll past the file list.
+    const bounds = content.getBoundingClientRect()
+    const field = input.getBoundingClientRect()
+    if (field.height && field.top >= bounds.top && field.bottom <= bounds.bottom)
+      input.focus({ preventScroll: true })
+  }, [plan.token])
+  return (
+    <div className="git-field git-guard">
+      <div className="branch-field-title">
+        <label htmlFor="git-confirm-branch">
+          {subject}是重要分支 <strong>{name}</strong>
+        </label>
+        <BranchCopy name={name} label={'复制' + subject + '分支名'} />
+      </div>
+      <div className="branch-fill">
+        <input
+          ref={guard}
+          id="git-confirm-branch"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          value={confirmation}
+          placeholder="按 Tab 补齐，或粘贴分支名"
+          onKeyDown={(e) => {
+            if (plainTab(e) && confirmation !== name && name.startsWith(confirmation)) {
+              e.preventDefault()
+              setConfirmation(name)
+            }
+          }}
+          onChange={(e) => setConfirmation(e.target.value)}
+        />
+        <button
+          type="button"
+          className="outline"
+          disabled={confirmation === name}
+          onClick={() => setConfirmation(name)}
+        >
+          {confirmation === name ? '已填入' : '一键填入'}
+        </button>
+      </div>
+    </div>
+  )
 }

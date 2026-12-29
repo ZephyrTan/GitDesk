@@ -5,7 +5,7 @@
   height: clamp(242px, 36vh, 500px);
   display: flex;
   flex-direction: column;
-  border-top: 1px solid #ccd6e3;
+  border-top: 1px solid var(--stroke, #ccd6e3);
   box-shadow: 0 -2px 8px #22385809;
   min-width: 0;
   font-size: 12px;
@@ -55,17 +55,17 @@
 .dock-header select {
   max-width: 163px;
   height: 29px;
-  border: 1px solid #cfd9e6;
+  border: 1px solid var(--stroke, #cfd9e6);
   border-radius: 6px;
-  background: white;
-  color: #223858;
+  background: var(--workspace-bg);
+  color: var(--text-strong, #223858);
   padding: 0 4px;
 }
 .dock-header button,
 .session-tabs button,
 .script-list button {
   padding: 6px 8px;
-  color: #31588e;
+  color: var(--text-link, #31588e);
   flex: none;
 }
 .dock-header .icon {
@@ -75,7 +75,7 @@
 .dock-header .dock-scope {
   flex: none;
   padding: 2px;
-  background: #e8edf5;
+  background: var(--surface-raised, #e8edf5);
 }
 .dock-header .dock-scope button {
   padding: 0 8px;
@@ -105,13 +105,13 @@
   padding-right: 2px;
 }
 .session-tab:has([aria-pressed='true']) {
-  background: #e1edff;
+  background: var(--surface-active, #e1edff);
 }
 .session-tab.pending-close {
   box-shadow: inset 0 0 0 1px #c83243;
 }
 .session-tab.pending-close button {
-  color: #aa2331;
+  color: var(--negative, #aa2331);
   background: transparent;
 }
 .session-tabs span {
@@ -124,22 +124,22 @@
   color: var(--muted);
 }
 .session-tab .close-tab:hover:not(:disabled) {
-  background: #ffebed;
-  color: #aa2331;
+  background: var(--surface-negative, #ffebed);
+  color: var(--negative, #aa2331);
 }
 .dock-header button:hover:not(:disabled),
 .session-tabs button:hover,
 .script-list button:hover {
-  background: #edf3fb;
+  background: var(--surface-info, #edf3fb);
 }
 .project-dock button[aria-pressed='true'] {
-  color: #144cb5;
-  background: #e1edff;
+  color: var(--text-link, #144cb5);
+  background: var(--surface-active, #e1edff);
 }
 .dock-header .stop-job,
 .tool-error {
-  color: #aa2331;
-  background: #fff1f1;
+  color: var(--negative, #aa2331);
+  background: var(--surface-negative, #fff1f1);
 }
 .tool-error {
   padding: 5px 14px;
@@ -192,7 +192,7 @@
 }
 .tool-empty b {
   font-size: 14px;
-  color: #243a54;
+  color: var(--text-strong, #243a54);
 }
 .script-browser {
   height: 100%;
@@ -212,7 +212,7 @@
   border-right: 1px solid var(--line);
 }
 .script-nav label {
-  border: 1px solid #d3dce9;
+  border: 1px solid var(--stroke, #d3dce9);
   border-radius: 6px;
   padding: 0 8px;
   color: var(--muted);

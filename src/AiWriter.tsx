@@ -3,7 +3,7 @@ import { present } from './ToastHost'
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Sparkles, ScanSearch, X } from 'lucide-react'
-import type { Choice } from './git'
+import type { Choice, PushRoute } from './git'
 import type { CommitAi } from './model'
 
 import { ReviewReport } from './ReviewReport'
@@ -27,7 +27,7 @@ type Props = {
     action:
       | { kind: 'commit'; files: Choice[]; message: '' }
       | { kind: 'review'; files: Choice[] }
-      | { kind: 'suggest'; file: string; index: number; source: string; original: string }
+      | { kind: 'suggest'; push?: PushRoute; file: string; index: number; source: string; original: string }
   }
   saved: () => Promise<void>
   close: () => void

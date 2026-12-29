@@ -11,8 +11,10 @@ use wait_timeout::ChildExt;
 
 pub type Result<T> = std::result::Result<T, String>;
 mod content;
+mod discovery;
 pub use content::{detail_page, Detail};
 pub(crate) use content::{regular_file, verify_blobs};
+pub use discovery::{discover_projects, Discovery};
 const MAX_FILES: usize = 10000;
 const STALE: &str = "文件已变化，请刷新后重新审阅";
 const GIT_ERROR: &str = "Git 读取失败，请确认目录是可访问的仓库、分支有效且本地对象完整";
@@ -158,12 +160,33 @@ impl Change {
 pub struct Review {
     pub root: String,
     pub branch: String,
+    pub important: bool,
     pub base: String,
     pub origin_commit: String,
     pub head_commit: String,
     pub refs: Vec<String>,
     pub files: Vec<Change>,
     pub sync: Option<SyncStatus>,
+}
+
+/// A local warning and confirmation rule. Repository permissions are still
+/// enforced by the remote. Use the same rule in review, preview and execution.
+pub(crate) fn important(branch: &str) -> bool {
+    matches!(
+        branch,
+        "main"
+            | "master"
+            | "test"
+            | "dev"
+            | "develop"
+            | "it"
+            | "pre"
+            | "prod"
+            | "production"
+            | "staging"
+            | "uat"
+    ) || branch.starts_with("develop-")
+        || branch.starts_with("release/")
 }
 #[derive(Serialize)]
 pub struct SyncStatus {
@@ -172,7 +195,12 @@ pub struct SyncStatus {
 }
 fn sync_status(dir: &Path, head: &str, remote: (String, String)) -> SyncStatus {
     let (remote, id) = remote;
-    let counts = if head == id {
+    let counts = ahead_behind(dir, head, &id);
+    SyncStatus { remote, counts }
+}
+
+pub(crate) fn ahead_behind(dir: &Path, head: &str, id: &str) -> Option<(usize, usize)> {
+    if head == id {
         Some((0, 0))
     } else if head == "(initial)" {
         None
@@ -192,8 +220,7 @@ fn sync_status(dir: &Path, head: &str, remote: (String, String)) -> SyncStatus {
             let (a, b) = s.trim().split_once('\t')?;
             Some((a.parse().ok()?, b.parse().ok()?))
         })
-    };
-    SyncStatus { remote, counts }
+    }
 }
 fn entry(m: &mut BTreeMap<String, Change>, p: &str) -> Result<()> {
     safe_path(p)?;
@@ -451,6 +478,7 @@ fn scan_impl(
     }
     Ok(Review {
         root: dir.to_str().ok_or(GIT_ERROR)?.into(),
+        important: important(&branch),
         branch,
         base,
         origin_commit,

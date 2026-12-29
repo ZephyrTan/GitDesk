@@ -1,0 +1,629 @@
+/* Shared macOS surfaces. Blue denotes selection and actions, red and green
+   remain reserved for file and diff semantics. */
+:root {
+  --bar-height: 54px;
+  --pane-inset: 16px;
+  --tree-row: 30px;
+}
+:root:not([data-theme='dark']) {
+  color-scheme: light;
+  --workspace-bg: #fff;
+  --pale: #f5f7fb;
+  --surface-inset: #f8f9fc;
+  --surface-raised: #e8edf5;
+  --surface-active: #dfe9fb;
+  --surface-info: #eef4ff;
+  --surface-positive: #e4f8eb;
+  --surface-negative: #ffebed;
+  --surface-caution: #fff2dc;
+  --gutter-add: #c8efd6;
+  --gutter-del: #ffdbdf;
+  --blue: #285bce;
+  --button-blue: #225ad9;
+  --accent-text: #1047ac;
+  --text-link: #1e52b8;
+  --text-strong: #1a263b;
+  --text-label: #394963;
+  --text-subtle: #60708b;
+  --muted: #586983;
+  --positive: #106942;
+  --negative: #a73043;
+  --caution: #8c540c;
+  --syntax-keyword: #893798;
+  --syntax-number: #174cae;
+  --syntax-comment: #4b6659;
+  --syntax-fn: #1659b4;
+  --line: #e1e6ef;
+  --stroke: #d5ddeb;
+  --stroke-focus: #336ee0;
+  --scroll-thumb: #97a5bc;
+  --shade: #13213b42;
+}
+:root[data-theme='dark'] {
+  --workspace-bg: #171b24;
+  --pale: #1e2430;
+  --surface-inset: #1b202a;
+  --surface-raised: #2b3443;
+  --selected: #253f68;
+  --button-blue: #245bd2;
+  --line: #323b4b;
+  --shade: #050a1475;
+}
+.shell {
+  font-variant-numeric: tabular-nums;
+}
+.topbar {
+  height: 56px;
+}
+.topbar .brand {
+  background: var(--pale);
+  padding: 0 13px 0 17px;
+  gap: 7px;
+  font-size: 18px;
+}
+.logo {
+  background: linear-gradient(145deg, #4a83ff, #2559de 65%, #2246ad);
+  border-radius: 9px;
+  margin-right: 2px;
+}
+.brand .icon {
+  width: 28px;
+}
+.brand small {
+  letter-spacing: 0;
+  font-size: 11px;
+  font-weight: 550;
+}
+.topActions {
+  min-width: 0;
+  gap: 3px;
+  padding: 0 13px;
+}
+.topActions > .icon {
+  width: 29px;
+}
+.topActions .theme-picker {
+  width: 32px;
+}
+.scope-picker,
+.branch-chip {
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  gap: 6px;
+}
+.scope-picker {
+  max-width: min(275px, 21vw);
+  min-width: 75px;
+  font-size: 14px;
+}
+.scope-picker svg {
+  color: var(--muted);
+}
+.branch-chip {
+  color: var(--text-link);
+  background: var(--surface-info);
+  max-width: min(290px, 21vw);
+  min-width: 80px;
+  font-size: 12px;
+}
+.scope-picker strong,
+.branch-chip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.quick-actions button {
+  height: 31px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--text-label);
+}
+.quick-actions button.git-entry {
+  color: var(--accent-text);
+  font-weight: 630;
+  background: var(--selected);
+  padding: 0 11px;
+  margin-left: 5px;
+  border-radius: 8px;
+}
+.quick-actions button b {
+  font-weight: 650;
+  color: var(--text-link);
+  font-size: 11px;
+}
+.quick-actions button:first-child b {
+  color: var(--caution);
+}
+.sidebar-hidden .body > aside {
+  display: none;
+}
+.sidebar-hidden .brand {
+  width: auto;
+  min-width: 186px;
+  background: var(--workspace-bg);
+}
+.asideTop {
+  padding-top: 12px;
+}
+.title {
+  margin-bottom: 10px;
+  gap: 4px;
+}
+.title .add {
+  font-size: 12px;
+  margin-right: 0;
+  gap: 5px;
+  padding: 5px;
+}
+.title .working-title {
+  margin-right: auto;
+  white-space: nowrap;
+}
+.asideTop .search {
+  height: 33px;
+  border-radius: 9px;
+  box-shadow: 0 1px 2px #24406404;
+}
+.search kbd,
+.key-guide kbd,
+.quick-row kbd {
+  font-size: 11px;
+  line-height: 17px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 5px;
+  background: var(--surface-inset);
+  font-weight: 500;
+}
+.filters {
+  gap: 1px;
+  margin: 7px -5px 8px;
+}
+.filter-tabs {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  min-width: 0;
+}
+.filters .filter-tabs button {
+  gap: 4px;
+  font-size: 12px;
+  padding: 0 7px;
+  height: 27px;
+  flex: none;
+}
+.filter-tabs button b {
+  font-size: 11px;
+  font-weight: 550;
+}
+.filter-tabs button[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--selected);
+  font-weight: 620;
+}
+.filters > .icon,
+.filters > button {
+  flex: none;
+  width: 26px;
+  padding: 0;
+}
+.filters > button[aria-pressed='true'] {
+  color: var(--blue);
+}
+.scope-back {
+  color: var(--text-link);
+  margin: 0 0 7px;
+  font-size: 12px;
+  gap: 2px;
+}
+.body > aside {
+  container: files / inline-size;
+  width: var(--side);
+}
+.shell aside:not(.manual-width) {
+  width: min(var(--pane-max), clamp(314px, 24.8vw, 376px));
+  min-width: var(--pane-min);
+}
+@container files (max-width:320px) {
+  .asideTop {
+    padding-inline: 10px;
+  }
+  .filters .filter-tabs button {
+    gap: 2px;
+    padding: 0 4px;
+  }
+  .title .add {
+    gap: 3px;
+    padding: 4px;
+  }
+  .title h2 {
+    font-size: 14px;
+  }
+  .project-status {
+    gap: 4px 7px;
+  }
+}
+@container files (max-width:390px) {
+  .filter-tabs.long-counts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    flex: 1;
+  }
+  .filter-tabs.long-counts + .grow {
+    display: none;
+  }
+  .filters .filter-tabs.long-counts button {
+    flex-direction: column;
+    gap: 1px;
+    height: 40px;
+    padding: 3px 2px;
+  }
+  .filter-tabs.long-counts button b {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+@container files (max-width:306px) {
+  .filters .filter-tabs button {
+    gap: 2px;
+    padding: 0 3px;
+  }
+}
+nav {
+  padding-inline: 9px;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+nav section {
+  padding: 10px 0 5px;
+}
+.repo {
+  height: 28px;
+}
+.repoName {
+  height: 28px;
+  padding-right: 7px;
+  gap: 6px;
+}
+.repoName > svg:nth-child(2) {
+  color: var(--blue);
+}
+.repoName strong {
+  font-size: 13.5px;
+  letter-spacing: -0.1px;
+}
+.repoName span:not(.grow) {
+  padding: 2px 5px;
+  background: var(--surface-raised);
+  border-radius: 5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.repo .icon {
+  width: 25px;
+  height: 26px;
+}
+.project-status {
+  margin: 3px 0 1px 27px;
+}
+.base {
+  padding: 1px 5px 6px 22px;
+  font-size: 11.5px;
+}
+.base .current-branch {
+  max-width: 57%;
+}
+.base .branch-combo input {
+  font-size: 11.5px;
+}
+.base .branch-combo .branch-popup {
+  font-size: 13px;
+}
+.base > b {
+  font-weight: 550;
+}
+nav .file.tree-leaf {
+  padding-block: 0;
+  gap: 7px;
+  border-radius: 7px;
+}
+nav .tree-folder {
+  padding-right: 5px;
+}
+nav .tree-folder button {
+  padding-right: 2px;
+}
+nav .tree-folder button > svg:nth-child(2) {
+  color: var(--text-subtle);
+  fill: var(--surface-raised);
+}
+nav .tree-folder strong {
+  font-weight: 520;
+  font-size: 12.5px;
+  color: var(--text-label);
+}
+nav .tree-folder small {
+  font-size: 11px;
+}
+.fileText strong {
+  font-size: 12.8px;
+  font-weight: 460;
+  flex: 0 1 auto;
+  min-width: 44px;
+}
+.file.selected strong {
+  font-weight: 600;
+}
+.fileText small {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 48%;
+}
+.file .kind {
+  min-width: 16px;
+  text-align: center;
+  line-height: 17px;
+  border-radius: 5px;
+  font:
+    600 11px/17px Menlo,
+    monospace;
+}
+.file .kind.M {
+  color: var(--text-link);
+}
+.file .kind.U {
+  font-family: inherit;
+  font-weight: 550;
+}
+.file.selected::before {
+  left: 0;
+  height: 16px;
+  top: 7px;
+}
+.progress {
+  padding: 10px 16px 0;
+  font-size: 12px;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.progress > progress {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+  height: 5px;
+}
+.progress b {
+  font-weight: 580;
+  font-size: 12px;
+}
+.asideBottom {
+  min-height: 38px;
+  border-top: 0;
+}
+.asideBottom button {
+  gap: 4px;
+  font-size: 12px;
+}
+.fileTop {
+  min-height: 48px;
+}
+.fileTop .path {
+  font-size: 14px;
+}
+.fileTop .path span {
+  font-size: 13px;
+}
+.fileTop .file-copy {
+  margin-left: -5px;
+}
+.legends {
+  height: 31px;
+}
+.diff {
+  font-size: 13px;
+  line-height: 23px;
+}
+.diff .cell .num:focus-visible {
+  outline-offset: -2px;
+}
+.bottom {
+  gap: 6px;
+  min-width: 0;
+}
+.bottom .lower-action {
+  flex: none;
+}
+.bottom kbd {
+  flex: none;
+}
+.center p {
+  overflow-wrap: anywhere;
+  max-width: min(90%, 600px);
+}
+.topActions .scope-picker,
+.topActions .branch-chip {
+  flex-shrink: 1;
+}
+.branch-chip span {
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.bottom > .icon {
+  width: 27px;
+}
+.bottom > .outline {
+  margin-right: 3px;
+}
+.lower-action {
+  color: var(--text-label);
+  height: 30px;
+  padding: 0 7px;
+  gap: 5px;
+  font-size: 12px;
+}
+.lower-action b {
+  font-size: 11px;
+  background: var(--selected);
+  color: var(--text-link);
+  padding: 0 5px;
+  line-height: 17px;
+  border-radius: 5px;
+}
+.bottom .divider {
+  margin-inline: 3px;
+}
+.bottom > .primary,
+.bottom > .outline {
+  font-size: 13px;
+}
+.center h2 {
+  color: var(--text-strong);
+  font-size: 18px;
+  font-weight: 640;
+}
+.center p {
+  font-size: 13px;
+  text-align: center;
+}
+.empty-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.opening-git {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--pale);
+  color: var(--muted);
+}
+.key-guide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 16px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.key-guide span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-label);
+}
+.key-guide kbd {
+  min-width: 56px;
+  text-align: center;
+}
+.repo-menu {
+  max-height: calc(100dvh - 18px);
+  overflow: auto;
+}
+.repo-menu button.remove-workspace {
+  color: var(--negative);
+}
+.dialog-actions {
+  display: flex;
+  gap: 10px;
+}
+@media (max-width: 1220px) {
+  .quick-actions button {
+    padding-inline: 7px;
+  }
+  .quick-actions button:not(.git-entry) span {
+    display: none;
+  }
+  .topActions {
+    gap: 2px;
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 1080px) {
+  .topActions .tool-rule {
+    margin: 0 3px;
+  }
+  .topActions .scope-picker {
+    font-size: 13px;
+  }
+  .scope-picker > svg:first-child {
+    display: none;
+  }
+  .quick-actions button.git-entry {
+    font-size: 12px;
+    margin-left: 2px;
+    padding-inline: 8px;
+  }
+  .quick-actions button:not(.git-entry) {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+  .quick-actions button b {
+    max-width: 39px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bottom {
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  .bottom .lower-action {
+    padding-inline: 5px;
+  }
+  .diff {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell {
+    animation: desk-enter 0.18s ease-out;
+  }
+  .primary:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .git-panel[open],
+  .quick-open[open],
+  dialog:not(.repo-menu)[open] {
+    animation: desk-open 0.15s ease-out;
+  }
+  .progress progress::-webkit-progress-value {
+    transition: width 0.18s ease-out;
+  }
+  @keyframes desk-enter {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes desk-open {
+    from {
+      opacity: 0.5;
+      translate: 0 4px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

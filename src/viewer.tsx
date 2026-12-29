@@ -7,15 +7,25 @@ import {
   Columns2,
   Rows3,
   ChevronsUpDown,
-  MessageSquarePlus,
+  ArrowUp,
+  ArrowDown,
+  Search,
+  X,
+  CaseSensitive,
+  FileClock,
+  Copy,
   AlertCircle,
   FileCode2,
 } from 'lucide-react'
 import { ResizeHandle } from './ResizeHandle'
 import { ByteViewer, PlainPair } from './ByteViewer'
-import { makeRows, type Row, type Side } from './diff'
+import { makeRows } from './diff'
+import { useDiffNavigation } from './useDiffNavigation'
+import { DiffLines, navigateLines } from './DiffLines'
+import { copyFeedback } from './clipboard'
 import { name, labels, type Detail, type Item, type Editor, type Note } from './model'
 type Props = {
+  history: () => void
   focusNote?: Note
   item: Item
   launcher?: {
@@ -34,69 +44,8 @@ type Props = {
   split: boolean
   setSplit: (v: boolean) => void
 }
-function highlight(s: string) {
-  if (s.length > 600) return s
-  const tokens = s.split(
-    /(\/\/.*$|#[^#]*$|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\b(?:async|await|import|from|type|const|return|function|export|class|public|private|let|var|if|else|true|false|new|throw|def|for|fn|pub|use|int|boolean|string|number|null|void)\b|\b\d+\b|\b\w+(?=\())/g,
-  )
-  return tokens.map((v, i) =>
-    i % 2 === 0 ? (
-      v
-    ) : (
-      <span
-        key={i}
-        className={
-          /^(\/\/|#)/.test(v)
-            ? 'comment'
-            : /^['"]/.test(v)
-              ? 'string'
-              : /^\d/.test(v)
-                ? 'digit'
-                : tokens[i + 1]?.startsWith('(')
-                  ? 'call'
-                  : 'keyword'
-        }
-      >
-        {v}
-      </span>
-    ),
-  )
-}
-function Code({ s }: { s?: Side }) {
-  if (!s) return null
-  const text = s.v.replace(/\n$/, '')
-  return (
-    <code>
-      {highlight(text.replace(/\r$/, ''))}
-      {text.endsWith('\r') && <i> CR</i>}
-      {!s.v.endsWith('\n') && <i> 无行尾换行</i>}
-    </code>
-  )
-}
-function N({ s, side, note }: { s?: Side; side: string; note: Props['note'] }) {
-  if (!s) return <span className="num" />
-  return (
-    <button
-      className="num"
-      data-line={(side === '左侧' || side === '原文件' ? 'L' : 'R') + s.n}
-      title={'批注' + side + '第 ' + s.n + ' 行'}
-      onClick={() => note(side + ' L' + s.n)}
-    >
-      <span>{s.n}</span>
-      <MessageSquarePlus size={13} />
-    </button>
-  )
-}
-function cell(s: Side | undefined, left: boolean, row: Row, note: Props['note']) {
-  return (
-    <div className={'cell ' + (!s ? 'blank' : row.changed ? (left ? 'minus' : 'plus') : '')}>
-      <N s={s} side={left ? '左侧' : '右侧'} note={note} />
-      <span className="sign">{s && row.changed ? (left ? '−' : '+') : ''}</span>
-      <Code s={s} />
-    </div>
-  )
-}
 export function Viewer({
+  history,
   focusNote,
   launcher,
   item,
@@ -111,6 +60,8 @@ export function Viewer({
 }: Props) {
   const area = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
+  const [opened, open] = useState(new Set<number>())
+  const [searching, showSearch] = useState(false)
   useEffect(() => {
     if (focusNote?.location.match(/L[0-9]+$/)) setFull(true)
   }, [focusNote])
@@ -119,7 +70,7 @@ export function Viewer({
     const line = focusNote.location.match(/L([0-9]+)$/)?.[1]
     if (!line) return
     const id = (/左侧|原文件/.test(focusNote.location) ? 'L' : 'R') + line
-    const el = document.querySelector('[data-line="' + id + '"]')?.parentElement
+    const el = area.current?.querySelector('[data-line="' + id + '"]')?.parentElement
     el?.classList.add('located')
     el?.scrollIntoView({ block: 'center' })
     return () => el?.classList.remove('located')
@@ -133,14 +84,16 @@ export function Viewer({
   const result = useMemo(() => {
     if (before === undefined || !detail || detail.bytes) return null
     try {
-      return makeRows(before, detail.after, split, full)
+      return makeRows(before, detail.after, split, full || searching, opened)
     } catch (e) {
       return String(e).replace('Error: ', '')
     }
-  }, [before, detail, split, full])
+  }, [before, detail, split, full, opened, searching])
   const data = typeof result === 'object' ? result : null
   const problem = err || f.issue
   const plain = typeof result === 'string'
+  const nav = useDiffNavigation(area, data?.rows, !!data || searching, searching, showSearch)
+  const changes = nav.rail.marks.length
   const size = (value?: number) => (value === undefined ? '' : ' · ' + value.toLocaleString() + ' B')
   const editorName = launcher?.editor === 'webstorm' ? 'WebStorm' : 'VS Code'
   const path = f.path.slice(0, f.path.length - name(f.path).length)
@@ -156,6 +109,14 @@ export function Viewer({
           <span>{path}</span>
           <strong>{name(f.path)}</strong>
         </div>
+        <button
+          className="icon file-copy"
+          title="复制相对路径"
+          aria-label="复制相对路径"
+          onClick={() => void copyFeedback(f.path, '已复制相对路径').catch(() => {})}
+        >
+          <Copy size={14} />
+        </button>
         <span className={'badge ' + f.kind}>{labels[f.kind]}</span>
         {data && (
           <span className="counts">
@@ -209,15 +170,65 @@ export function Viewer({
             </label>
           </div>
         )}
+        <button className="file-history" onClick={history} title="查看这个文件的提交历史">
+          <FileClock size={15} />
+          文件历史
+        </button>
+      </div>
+      <div className="diff-toolbar">
         {!detail?.bytes && (
-          <button
-            title={full ? '收起未改动的代码' : '显示完整上下文'}
-            className={'icon ' + (full ? 'active' : '')}
-            onClick={() => setFull(!full)}
-          >
-            <ChevronsUpDown size={17} />
-          </button>
+          <>
+            <div className="diff-jump" role="group" aria-label="改动块导航">
+              <button
+                className="icon"
+                title="上一处改动  ["
+                aria-label="上一处改动"
+                disabled={!changes}
+                onClick={() => nav.move(-1)}
+              >
+                <ArrowUp size={15} />
+              </button>
+              <button
+                className="icon"
+                title="下一处改动  ]"
+                aria-label="下一处改动"
+                disabled={!changes}
+                onClick={() => nav.move(1)}
+              >
+                <ArrowDown size={15} />
+              </button>
+              <span aria-live="polite">
+                {nav.position === undefined
+                  ? changes + ' 处改动'
+                  : nav.position + 1 + ' / ' + changes + ' 处'}
+              </span>
+            </div>
+            <span className="tool-rule" />
+            <button
+              className="icon"
+              aria-label="查找代码"
+              aria-pressed={searching}
+              disabled={!data && !searching}
+              title="在代码中查找  ⌘⇧F"
+              onClick={() => nav.search(!searching)}
+            >
+              <Search size={16} />
+            </button>
+            <button
+              title={full || opened.size ? '收起未改动的代码' : '显示完整上下文'}
+              className={'context-toggle ' + (full || opened.size ? 'active' : '')}
+              disabled={!!problem || searching}
+              onClick={() => {
+                setFull(!full && !opened.size)
+                open(new Set())
+              }}
+            >
+              <ChevronsUpDown size={16} />
+              <span>{full || opened.size ? '折叠上下文' : '完整上下文'}</span>
+            </button>
+          </>
         )}
+        <span className="grow" />
         <div className="segments compact">
           {[
             [true, Columns2, '并排'],
@@ -233,6 +244,41 @@ export function Viewer({
           })}
         </div>
       </div>
+      {searching && (
+        <div className="code-search" role="search" aria-label="查找代码">
+          <Search size={15} />
+          <input
+            ref={nav.input}
+            value={nav.text}
+            onChange={(e) => nav.type(e.target.value)}
+            maxLength={128}
+            aria-label="在代码中查找"
+            placeholder="查找代码，回车跳到下一行"
+            spellCheck={false}
+          />
+          <small role="status">
+            {plain
+              ? '文本过长，请在编辑器中搜索'
+              : !nav.text
+                ? ''
+                : nav.count
+                  ? nav.current + 1 + ' / ' + nav.count + ' 行'
+                  : '没有匹配的行'}
+          </small>
+          <button className="icon" title="区分大小写" aria-pressed={nav.exact} onClick={nav.toggleCase}>
+            <CaseSensitive size={18} />
+          </button>
+          <button className="icon" title="上一行  ⇧↵" disabled={!nav.count} onClick={() => nav.find(-1)}>
+            <ArrowUp size={15} />
+          </button>
+          <button className="icon" title="下一行  ↵" disabled={!nav.count} onClick={() => nav.find(1)}>
+            <ArrowDown size={15} />
+          </button>
+          <button className="icon" title="关闭查找  Esc" onClick={() => nav.search(false)}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
       {(f.staged || previous !== undefined) && (
         <div className="sourceTabs">
           <button aria-pressed={mode === 'work'} onClick={() => setMode('work')}>
@@ -275,6 +321,10 @@ export function Viewer({
             <div
               ref={area}
               className="diff"
+              tabIndex={data ? 0 : -1}
+              onKeyDown={data ? navigateLines : undefined}
+              role="region"
+              aria-label="文件差异，方向键移动行号，回车添加批注"
               key={item.key + mode + f.version}
               data-ready={!problem && (!!data || plain)}
             >
@@ -299,35 +349,25 @@ export function Viewer({
                         : '两侧文本相同，请留意暂存区或文件状态'}
                     </div>
                   )}
-                  {data.rows.map((r, i) =>
-                    r.gap ? (
-                      <button className="gap" key={i} onClick={() => setFull(true)}>
-                        展开 {r.gap} 行未改动代码
-                      </button>
-                    ) : split ? (
-                      <div key={i} className="row">
-                        {cell(r.left, true, r, note)}
-                        {cell(r.right, false, r, note)}
-                      </div>
-                    ) : (
-                      <div key={i} className={'cell ' + (r.changed ? (r.left ? 'minus' : 'plus') : '')}>
-                        <N s={r.left} side="原文件" note={note} />
-                        <N s={r.right} side="新文件" note={note} />
-                        <span className="sign">{r.changed ? (r.left ? '−' : '+') : ''}</span>
-                        <Code s={r.right || r.left} />
-                      </div>
-                    ),
-                  )}
+                  <DiffLines
+                    rows={data.rows}
+                    note={note}
+                    split={split}
+                    match={nav.match}
+                    expand={(start) => open((prev) => new Set(prev).add(start))}
+                  />
                 </>
               )}
             </div>
             {!problem && data && detail && before !== undefined && (
               <>
-                <ChangeRail area={area} rows={data.rows} />
+                <ChangeRail data={nav.rail} rows={data.rows} jump={nav.jump} />
                 <LineAuthors
                   key={JSON.stringify([
                     mode,
                     full,
+                    searching,
+                    ...opened,
                     split,
                     f.version,
                     f.stageVersion,

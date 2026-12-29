@@ -302,10 +302,7 @@ fn inspect(api: &impl Api, r: &Repository, p: &mut Preview, d: &Draft, name: &st
     let opened = api.request(&query, None)?;
     let list = opened.as_array().ok_or(BAD)?;
     p.target = d.target.clone();
-    p.protect = matches!(
-        p.target.as_str(),
-        "master" | "main" | "pre" | "test" | "develop-all"
-    );
+    p.protect = super::important(&p.target);
     p.summary = name.into();
     if let Some(existing) = list.iter().find(|v| v["source_project_id"] == id) {
         let url = link(name, id, existing, &p.branch, &d.target)?;

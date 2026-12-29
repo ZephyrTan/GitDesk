@@ -2,6 +2,7 @@ import { useEffect, useState, type RefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { Item } from './model'
 import type { Revision } from './git'
+import { localTime, unixTime } from './commitTime'
 import './reviewMeta.css'
 
 type Block = { start: number; count: number; id: string; author: string; subject: string; timestamp: number }
@@ -20,7 +21,7 @@ function commits({ item: { repo, file }, stage, since }: Context) {
   ]
 }
 function describe(c: Revision) {
-  return [c.author || '未知作者', c.date, c.id.slice(0, 9), c.subject].join(' · ')
+  return [c.author || '未知作者', localTime(c.authorDate || c.date), c.id.slice(0, 9), c.subject].join(' · ')
 }
 export function Authors(props: Context & { labels: string[]; split: boolean }) {
   const {
@@ -169,7 +170,7 @@ export function LineAuthors(
             const b = blocks.find((b) => n >= b.start && n < b.start + b.count)
             if (!b) display('无可用提交记录')
             else if (/^0+$/.test(b.id)) display(status || '未提交')
-            else display(describe({ ...b, date: new Date(b.timestamp * 1000).toLocaleDateString('zh-CN') }))
+            else display(describe({ ...b, date: unixTime(b.timestamp) }))
           })
           .catch(() => display('行记录暂不可用，请刷新后重试'))
       }, 320)

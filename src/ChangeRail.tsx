@@ -1,20 +1,17 @@
-import { useMemo, type RefObject } from 'react'
-import { changeMarks, type Row } from './diff'
+import type { changeMarks, Row } from './diff'
 const names = { add: '新增', remove: '删除', edit: '修改' }
 
-export function ChangeRail({ rows, area }: { rows: Row[]; area: RefObject<HTMLDivElement | null> }) {
-  const { marks, total } = useMemo(() => changeMarks(rows), [rows])
+export function ChangeRail({
+  rows,
+  data,
+  jump,
+}: {
+  rows: Row[]
+  data: ReturnType<typeof changeMarks>
+  jump: (index: number) => void
+}) {
+  const { marks, total } = data
   if (!marks.length) return null
-  function jump(row: number) {
-    const target = area.current?.children[row] as HTMLElement | undefined
-    if (!target) return
-    target.scrollIntoView({ block: 'center', inline: 'nearest' })
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-      target.animate(
-        [{ boxShadow: 'inset 0 0 0 2px #215edb' }, { boxShadow: 'inset 0 0 0 2px transparent' }],
-        { duration: 1100 },
-      )
-  }
   return (
     <div className="change-rail" role="group" aria-label="变更定位">
       {marks.map(({ row, offset, length, kind }, i) => {
@@ -41,7 +38,7 @@ export function ChangeRail({ rows, area }: { rows: Row[]; area: RefObject<HTMLDi
                   : e.currentTarget.previousElementSibling
               if (next instanceof HTMLButtonElement) next.focus()
             }}
-            onClick={() => jump(row)}
+            onClick={() => jump(i)}
           />
         )
       })}

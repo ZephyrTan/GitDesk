@@ -2,6 +2,7 @@ use super::*;
 use crate::repo;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use tempfile::{tempdir, TempDir};
+mod history_cases;
 struct Fixture {
     _temp: TempDir,
     path: String,
@@ -187,6 +188,8 @@ fn local_push_fetch_and_nonfastforward() {
     raw(d.path(), &["init", "--bare", "-b", "topic"]);
     f.git(&["remote", "add", "origin", d.path().to_str().unwrap()]);
     let push = Action::Push {
+        source: "topic".into(),
+        target: "topic".into(),
         remote: "origin".into(),
     };
     // Another remote may already point to HEAD. The initial preview must still show its history.
@@ -217,15 +220,24 @@ fn local_push_fetch_and_nonfastforward() {
         f.git(&["rev-parse", "origin/topic"]),
         raw(d.path(), &["rev-parse", "HEAD"])
     );
-    let other = Fixture::new(true);
+    let other = Fixture::new(false);
+    change_file(&other, "independent", "unrelated root");
     other.git(&["remote", "add", "origin", d.path().to_str().unwrap()]);
-    assert!(preview(&other.access, &other.request(push)).is_err());
+    let request = other.request(push);
+    let p = other.preview(&request);
+    assert!(p.sync);
+    let original = raw(d.path(), &["rev-parse", "HEAD"]);
+    let result = execute(&other.access, &request, &p.token, "");
+    assert!(result.is_err());
+    assert_eq!(other.git(&["rev-parse", "HEAD"]), request.head);
+    assert_eq!(raw(d.path(), &["rev-parse", "HEAD"]), original);
 }
 #[test]
 fn branch_switch_ff_three_way_and_pick() {
     let mut f = Fixture::new(true);
     f.run(Action::Create {
         name: "next".into(),
+        source: None,
     });
     f.save("new", "one");
     let q = f.picks(&["new"]);
@@ -298,6 +310,8 @@ fn protected_and_bad_target() {
     assert!(preview(
         &f.access,
         &f.request(Action::Push {
+            source: "test".into(),
+            target: "test".into(),
             remote: "--all".into()
         })
     )
@@ -305,11 +319,19 @@ fn protected_and_bad_target() {
     assert!(preview(
         &f.access,
         &f.request(Action::Create {
-            name: "-abc".into()
+            name: "-abc".into(),
+            source: None,
         })
     )
     .is_err());
-    assert!(preview(&f.access, &f.request(Action::Create { name: "..".into() })).is_err());
+    assert!(preview(
+        &f.access,
+        &f.request(Action::Create {
+            name: "..".into(),
+            source: None
+        })
+    )
+    .is_err());
 }
 #[test]
 fn changed_remote_or_advanced_source_invalidates_plan() {
@@ -321,6 +343,8 @@ fn changed_remote_or_advanced_source_invalidates_plan() {
     }
     f.git(&["remote", "add", "origin", a.path().to_str().unwrap()]);
     let q = f.request(Action::Push {
+        source: "topic".into(),
+        target: "topic".into(),
         remote: "origin".into(),
     });
     let p = f.preview(&q);
@@ -587,6 +611,7 @@ fn preview_cost_for_many_conflicts_and_ai_paths() {
         samples[9], samples[18]
     );
     let suggest = f.request(Action::Suggest {
+        push: None,
         source: "refs/heads/incoming".into(),
         original: merge.token,
         file: "payment-23.ts".into(),
@@ -659,6 +684,7 @@ fn ai_conflict_requires_exact_block_and_no_sensitive_data() {
     let (f, q, p) = mixed_conflicts();
     let suggest = |file: &str, index, original: &str| Request {
         action: Action::Suggest {
+            push: None,
             source: "refs/heads/incoming".into(),
             original: original.into(),
             file: file.into(),
@@ -856,6 +882,7 @@ fn combined(f: &mut Fixture, chosen: &[&str]) -> Request {
     };
     Request {
         action: Action::CommitAndPush {
+            target: q.branch.clone(),
             files,
             message,
             remote: "origin".into(),
@@ -937,6 +964,8 @@ fn commit_and_push_failure_retains_commit_and_retries_only_push() {
     assert_eq!(f.git(&["status", "--porcelain"]), "");
     fs::remove_file(hook).unwrap();
     f.run(Action::Push {
+        source: "topic".into(),
+        target: "topic".into(),
         remote: "origin".into(),
     });
     assert_eq!(raw(dest.path(), &["rev-parse", "refs/heads/topic"]), local);
@@ -1177,6 +1206,8 @@ fn only_push_publishes_missing_same_name_and_auto_base_tracks_it() {
     assert_eq!(branches(), "");
     assert_eq!(repo::scan(&f.path, "").unwrap().base, "HEAD");
     let q = f.request(Action::Push {
+        source: "feature/checkout".into(),
+        target: "feature/checkout".into(),
         remote: "origin".into(),
     });
     let plan = f.preview(&q);
@@ -1199,6 +1230,8 @@ fn only_push_publishes_missing_same_name_and_auto_base_tracks_it() {
     assert_eq!(ahead.files.len(), 1);
     assert!(ahead.files[0].committed);
     f.run(Action::Push {
+        source: "feature/checkout".into(),
+        target: "feature/checkout".into(),
         remote: "origin".into(),
     });
     assert!(repo::scan(&f.path, "").unwrap().files.is_empty());
@@ -2140,4 +2173,672 @@ fn commit_and_push_reports_only_the_failed_check_without_pushing() {
     assert!(!json.to_string().contains("private-fixture"));
     assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
     assert!(raw(dest.path(), &["for-each-ref"]).is_empty());
+}
+
+fn pull_fixture() -> (Fixture, Fixture) {
+    let server = Fixture::new(true);
+    let f = Fixture::new(false);
+    f.git(&["remote", "add", "origin", &server.path]);
+    f.git(&["fetch", "origin"]);
+    f.git(&["merge", "--ff-only", "origin/topic"]);
+    (f, server)
+}
+fn pull_request(f: &Fixture) -> Request {
+    f.request(Action::Pull {
+        remote: "origin".into(),
+        source: "topic".into(),
+    })
+}
+fn change_file(f: &Fixture, path: &str, content: &str) {
+    f.save(path, content);
+    f.git(&["add", "--", path]);
+    f.git(&["commit", "-m", "isolated change"]);
+}
+
+#[test]
+fn pull_fast_forward_preserves_ahead_and_rechecks_tip() {
+    let (f, server) = pull_fixture();
+    assert!(info(&f.access, &f.path, "").unwrap().upstream.is_none());
+    let q = pull_request(&f);
+    let stale = f.preview(&q);
+    change_file(&server, "new", "from remote");
+    assert!(execute(&f.access, &q, &stale.token, "").is_err());
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+    let plan = f.preview(&q);
+    f.save("untracked", "keep");
+    assert!(execute(&f.access, &q, &plan.token, "").is_err());
+    assert_eq!(
+        fs::read_to_string(f.dir().join("untracked")).unwrap(),
+        "keep"
+    );
+    fs::remove_file(f.dir().join("untracked")).unwrap();
+    f.run(pull_request(&f).action);
+    assert_eq!(
+        f.git(&["rev-parse", "HEAD"]),
+        server.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        fs::read_to_string(f.dir().join("new")).unwrap(),
+        "from remote"
+    );
+    f.run(pull_request(&f).action);
+    change_file(&f, "b", "ahead");
+    let before = f.git(&["rev-parse", "HEAD"]);
+    f.run(pull_request(&f).action);
+    assert_eq!(before, f.git(&["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn pull_uses_configured_upstream_and_rejects_missing_or_redirected_source() {
+    let (f, server) = pull_fixture();
+    server.git(&["switch", "-c", "feature/review"]);
+    change_file(&server, "file", "different name");
+    f.git(&["remote", "add", "team", &server.path]);
+    f.git(&["config", "branch.topic.remote", "team"]);
+    f.git(&["config", "branch.topic.merge", "refs/heads/feature/review"]);
+    let up = info(&f.access, &f.path, "").unwrap().upstream.unwrap();
+    assert_eq!((&*up.remote, &*up.branch), ("team", "feature/review"));
+    let q = f.request(Action::Pull {
+        remote: up.remote,
+        source: up.branch,
+    });
+    let p = f.preview(&q);
+    f.git(&["config", "branch.topic.merge", "refs/heads/absent"]);
+    assert!(execute(&f.access, &q, &p.token, "").is_err());
+    let missing = f.request(Action::Pull {
+        remote: "team".into(),
+        source: "absent".into(),
+    });
+    assert!(preview(&f.access, &missing)
+        .unwrap_err()
+        .contains("远端没有分支"));
+    f.git(&["config", "branch.topic.merge", "refs/heads/feature/review"]);
+    f.run(q.action);
+    assert_eq!(
+        f.git(&["rev-parse", "HEAD"]),
+        server.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(f.git(&["branch", "--show-current"]), "topic");
+}
+
+#[test]
+fn pull_divergence_requires_new_confirmation_and_conflicts_reuse_editor() {
+    for conflict in [false, true] {
+        let (f, server) = pull_fixture();
+        change_file(&f, "a", "local\n");
+        change_file(&server, if conflict { "a" } else { "b" }, "remote\n");
+        let q = pull_request(&f);
+        let p = f.preview(&q);
+        let receipt = execute(&f.access, &q, &p.token, "").unwrap();
+        let next = receipt.merge.unwrap();
+        assert_eq!(next.source, "refs/remotes/origin/topic");
+        assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+        let action = f.request(Action::Merge {
+            source: next.source,
+        });
+        assert_eq!(next.plan.token, f.preview(&action).token);
+        assert!(execute(&f.access, &action, &p.token, "").is_err());
+        if conflict {
+            assert!(!next.plan.blocked.is_empty());
+            assert_eq!(next.plan.conflicts.len(), 1);
+            assert!(execute(&f.access, &action, &next.plan.token, "").is_err());
+        } else {
+            execute(&f.access, &action, &next.plan.token, "").unwrap();
+            assert_eq!(
+                f.git(&["rev-parse", "HEAD^2"]),
+                server.git(&["rev-parse", "HEAD"])
+            );
+        }
+    }
+}
+
+fn rollback_request(f: &mut Fixture, paths: &[&str], head: bool, remove: &[&str]) -> Request {
+    let Action::Commit { files, .. } = f.picks(paths).action else {
+        unreachable!()
+    };
+    f.request(Action::Rollback {
+        files,
+        head,
+        remove: remove.iter().map(|s| s.to_string()).collect(),
+    })
+}
+
+#[test]
+fn rollback_keeps_unselected_and_restores_index_or_head() {
+    let mut f = Fixture::new(true);
+    let before = f.git(&["rev-parse", "HEAD"]);
+    f.save("a", "index");
+    f.save("other", "keep");
+    f.git(&["add", "a", "other"]);
+    f.save("a", "work");
+    fs::remove_file(f.dir().join("delete")).unwrap();
+    let q = rollback_request(&mut f, &["a", "delete"], false, &[]);
+    f.run(q.action);
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "index");
+    assert_eq!(
+        fs::read_to_string(f.dir().join("delete")).unwrap(),
+        "remove"
+    );
+    assert_eq!(f.git(&["show", ":a"]), "index");
+    let q = rollback_request(&mut f, &["a"], false, &[]);
+    assert!(preview(&f.access, &q).is_err());
+    f.git(&["rm", "delete"]);
+    let q = rollback_request(&mut f, &["a", "delete"], true, &[]);
+    f.run(q.action);
+    assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "other");
+    assert_eq!(f.git(&["diff", "--name-only"]), "");
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn rollback_refuses_stale_and_unapproved_new_paths() {
+    let mut f = Fixture::new(true);
+    f.save("a", "work");
+    let q = rollback_request(&mut f, &["a"], false, &[]);
+    let p = f.preview(&q);
+    f.save("a", "later");
+    assert!(execute(&f.access, &q, &p.token, "").is_err());
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "later");
+    f.save("fresh", "new");
+    let q = rollback_request(&mut f, &["fresh"], false, &[]);
+    assert!(preview(&f.access, &q).is_err());
+    f.git(&["add", "fresh"]);
+    let q = rollback_request(&mut f, &["fresh"], true, &[]);
+    assert!(preview(&f.access, &q).is_err());
+    let q = rollback_request(&mut f, &["fresh", "a"], true, &["fresh"]);
+    let p = f.preview(&q);
+    let r = Repository::open(&f.path).unwrap();
+    assert!(rollback::apply(&r, &p, true, |_| Err("模拟失败".into())).is_err());
+    assert_eq!(f.git(&["show", ":fresh"]), "new");
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "later");
+    let destination = tempdir().unwrap();
+    rollback::apply(&r, &p, true, |paths| {
+        assert_eq!(paths, &[f.dir().join("fresh")]);
+        fs::rename(&paths[0], destination.path().join("fresh")).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(destination.path().join("fresh")).unwrap(),
+        "new"
+    );
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn rollback_literal_paths_and_directory_collision() {
+    let mut f = Fixture::new(true);
+    fs::create_dir(f.dir().join("dir")).unwrap();
+    let path = "dir/[1]*\n文件";
+    f.save(path, "base");
+    f.save("dir/1", "base");
+    f.git(&["add", "dir"]);
+    f.git(&["commit", "-m", "literal"]);
+    f.save(path, "new");
+    f.save("dir/1", "keep");
+    let q = rollback_request(&mut f, &[path], true, &[]);
+    f.run(q.action);
+    assert_eq!(fs::read_to_string(f.dir().join(path)).unwrap(), "base");
+    assert_eq!(fs::read_to_string(f.dir().join("dir/1")).unwrap(), "keep");
+    fs::remove_file(f.dir().join("delete")).unwrap();
+    fs::create_dir(f.dir().join("delete")).unwrap();
+    f.save("delete/inside", "keep");
+    let q = rollback_request(&mut f, &["delete"], false, &[]);
+    assert!(preview(&f.access, &q).is_err());
+    assert!(f.dir().join("delete/inside").exists());
+}
+
+#[test]
+fn rollback_does_not_restore_unselected_directory_entries() {
+    let mut f = Fixture::new(true);
+    fs::remove_file(f.dir().join("delete")).unwrap();
+    fs::create_dir(f.dir().join("delete")).unwrap();
+    f.save("delete/inside", "replacement");
+    f.git(&["add", "-A"]);
+    fs::remove_file(f.dir().join("delete/inside")).unwrap();
+    fs::remove_dir(f.dir().join("delete")).unwrap();
+    let q = rollback_request(&mut f, &["delete"], true, &[]);
+    assert!(preview(&f.access, &q).is_err());
+    assert_eq!(f.git(&["show", ":delete/inside"]), "replacement");
+}
+
+#[test]
+fn rollback_handles_untracked_and_ignored_paths_without_git_removal() {
+    let mut f = Fixture::new(true);
+    f.save("new file", "local");
+    f.save(".gitignore", "ignore\n");
+    f.save("ignore", "ignored");
+    let q = rollback_request(&mut f, &["new file"], false, &["new file"]);
+    let p = f.preview(&q);
+    let r = Repository::open(&f.path).unwrap();
+    let destination = tempdir().unwrap();
+    rollback::apply(&r, &p, false, |paths| {
+        assert_eq!(paths, &[f.dir().join("new file")]);
+        fs::rename(&paths[0], destination.path().join("recoverable")).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(destination.path().join("recoverable")).unwrap(),
+        "local"
+    );
+    assert_eq!(
+        fs::read_to_string(f.dir().join("ignore")).unwrap(),
+        "ignored"
+    );
+}
+
+#[test]
+fn rollback_recreated_after_staged_delete_requires_recycle_even_with_head() {
+    let mut f = Fixture::new(true);
+    f.git(&["rm", "a"]);
+    f.save("a", "new untracked content");
+    let q = rollback_request(&mut f, &["a"], true, &[]);
+    assert!(
+        preview(&f.access, &q).is_err(),
+        "unexpected overwrite of untracked replacement"
+    );
+    let q = rollback_request(&mut f, &["a"], true, &["a"]);
+    let p = f.preview(&q);
+    let r = Repository::open(&f.path).unwrap();
+    let destination = tempdir().unwrap();
+    rollback::apply(&r, &p, true, |paths| {
+        assert_eq!(paths, &[f.dir().join("a")]);
+        fs::rename(&paths[0], destination.path().join("recoverable")).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(destination.path().join("recoverable")).unwrap(),
+        "new untracked content"
+    );
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "base\n");
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
+fn push_to(source: &str, target: &str) -> Action {
+    Action::Push {
+        remote: "origin".into(),
+        source: source.into(),
+        target: target.into(),
+    }
+}
+
+#[test]
+fn push_other_local_to_named_remote_without_checkout() {
+    let f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.git(&["switch", "-c", "feature/ui"]);
+    f.git(&["commit", "--allow-empty", "-m", "source only"]);
+    let id = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["switch", "topic"]);
+    f.save("a", "staged");
+    f.git(&["add", "a"]);
+    f.save("a", "unstaged");
+    let status = f.git(&["status", "--porcelain"]);
+    let first = f.request(push_to("topic", "release/demo"));
+    let initial = f.preview(&first);
+    assert!(initial.protect);
+    assert_eq!(initial.guard.as_deref(), Some("release/demo"));
+    assert!(execute(&f.access, &first, &initial.token, "").is_err());
+    assert!(raw(
+        dest.path(),
+        &["for-each-ref", "--format=%(refname)", "refs/heads"]
+    )
+    .is_empty());
+    execute(&f.access, &first, &initial.token, "release/demo").unwrap();
+    let selected = info(&f.access, &f.path, "refs/heads/feature/ui").unwrap();
+    assert_eq!(selected.branch, "topic");
+    assert_eq!(selected.history[0].id, id);
+    assert_ne!(selected.head, id);
+    let q = f.request(push_to("feature/ui", "release/demo"));
+    let p = f.preview(&q);
+    assert_eq!(p.head, id);
+    assert_eq!(p.branch, "feature/ui");
+    assert_eq!(p.commits.len(), 1);
+    assert_eq!(p.commits[0].subject, "source only");
+    assert!(execute(&f.access, &q, &p.token, "feature/ui").is_err());
+    execute(&f.access, &q, &p.token, "release/demo").unwrap();
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "refs/heads/release/demo"]),
+        id
+    );
+    assert_eq!(
+        raw(
+            dest.path(),
+            &["for-each-ref", "--format=%(refname)", "refs/heads"]
+        ),
+        "refs/heads/release/demo"
+    );
+    assert_eq!(f.git(&["branch", "--show-current"]), "topic");
+    assert_eq!(f.git(&["status", "--porcelain"]), status);
+    assert_eq!(f.git(&["show", ":a"]), "staged");
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "unstaged");
+    let included = f.request(push_to("topic", "release/demo"));
+    let plan = f.preview(&included);
+    assert!(plan.sync);
+    let result = execute(&f.access, &included, &plan.token, "release/demo").unwrap();
+    assert!(result.message.contains("无需推送"));
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "refs/heads/release/demo"]),
+        id
+    );
+    assert_eq!(f.git(&["status", "--porcelain"]), status);
+}
+#[test]
+fn push_source_and_target_pinned_to_preview() {
+    let f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.git(&["branch", "other"]);
+    f.git(&["commit", "--allow-empty", "-m", "next"]);
+    let q = f.request(push_to("other", "release"));
+    let p = f.preview(&q);
+    let changed = f.request(push_to("other", "different"));
+    assert!(execute(&f.access, &changed, &p.token, "").is_err());
+    f.git(&["branch", "-f", "other", "HEAD"]);
+    assert!(execute(&f.access, &q, &p.token, "").is_err());
+    assert_eq!(raw(dest.path(), &["for-each-ref"]), "");
+    let p = f.preview(&q);
+    f.git(&["push", "origin", "HEAD~1:refs/heads/release"]);
+    assert!(execute(&f.access, &q, &p.token, "").is_err());
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "refs/heads/release"]),
+        f.git(&["rev-parse", "HEAD~1"])
+    );
+}
+#[test]
+fn push_checks_actual_destination_and_local_source() {
+    let f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.git(&["tag", "tag-only"]);
+    for bad in [
+        "",
+        "HEAD",
+        "--all",
+        "refs/heads/main",
+        "a:b",
+        "bad..name",
+        "*",
+        "x.lock",
+        "x\nabc",
+    ] {
+        assert!(preview(&f.access, &f.request(push_to("topic", bad))).is_err());
+    }
+    for bad in [
+        "tag-only",
+        "refs/remotes/origin/topic",
+        "topic~1",
+        "HEAD",
+        "missing",
+    ] {
+        assert!(preview(&f.access, &f.request(push_to(bad, "ready"))).is_err());
+    }
+    let q = f.request(push_to("topic", "main"));
+    let p = f.preview(&q);
+    assert!(p.protect);
+    assert_eq!(p.guard.as_deref(), Some("main"));
+    assert!(execute(&f.access, &q, &p.token, "topic").is_err());
+    assert_eq!(raw(dest.path(), &["for-each-ref"]), "");
+    execute(&f.access, &q, &p.token, "main").unwrap();
+    f.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://gitlab.com/fixture/example.git",
+    ]);
+    assert!(preview(&f.access, &f.request(push_to("topic", "master")))
+        .unwrap_err()
+        .contains("合并请求"));
+}
+#[test]
+fn commit_and_push_updates_only_selected_target() {
+    let mut f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.run(push_to("topic", "topic"));
+    f.save("a", "selected");
+    let mut q = combined(&mut f, &["a"]);
+    if let Action::CommitAndPush { target, .. } = &mut q.action {
+        *target = "pre".into();
+    }
+    let p = f.preview(&q);
+    assert_eq!(p.target, "origin/pre");
+    assert!(execute(&f.access, &q, &p.token, "topic").is_err());
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+    let receipt = execute(&f.access, &q, &p.token, "pre").unwrap();
+    assert_eq!(receipt.push_error, None);
+    assert_eq!(raw(dest.path(), &["rev-parse", "refs/heads/topic"]), q.head);
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "refs/heads/pre"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+}
+
+fn push_fixture(remote_branch: &str, conflict: bool) -> (Fixture, TempDir, String, String) {
+    let f = Fixture::new(true);
+    let dest = local_destination(&f);
+    f.git(&["switch", "-c", "upstream"]);
+    change_file(&f, if conflict { "a" } else { "from_remote" }, "server\n");
+    let upstream = f.git(&["rev-parse", "HEAD"]);
+    f.git(&[
+        "push",
+        "origin",
+        &format!("HEAD:refs/heads/{remote_branch}"),
+    ]);
+    f.git(&["switch", "topic"]);
+    change_file(&f, "a", "source\n");
+    let source = f.git(&["rev-parse", "HEAD"]);
+    (f, dest, upstream, source)
+}
+#[test]
+fn push_sync_cross_keeps_third_checkout_and_source_and_both_histories() {
+    let (f, dest, upstream, source) = push_fixture("develop-all", false);
+    f.git(&["switch", "-c", "third", "HEAD~1"]);
+    f.save("a", "staged");
+    f.git(&["add", "a"]);
+    f.save("a", "unsaved");
+    let before = f.git(&["worktree", "list", "--porcelain"]);
+    let q = f.request(push_to("topic", "develop-all"));
+    let p = f.preview(&q);
+    assert!(p.sync && p.protect);
+    assert!(execute(&f.access, &q, &p.token, "topic").is_err());
+    assert_eq!(raw(dest.path(), &["rev-parse", "develop-all"]), upstream);
+    let result = execute(&f.access, &q, &p.token, "develop-all").unwrap();
+    assert!(result.push_conflict.is_none());
+    assert_eq!(
+        raw(dest.path(), &["log", "-1", "--format=%P", "develop-all"]),
+        format!("{upstream} {source}")
+    );
+    assert_eq!(
+        raw(dest.path(), &["show", "develop-all:from_remote"]),
+        "server"
+    );
+    assert_eq!(raw(dest.path(), &["show", "develop-all:a"]), "source");
+    assert_eq!(f.git(&["rev-parse", "topic"]), source);
+    assert_eq!(f.git(&["worktree", "list", "--porcelain"]), before);
+    assert_eq!(f.git(&["show", ":a"]), "staged");
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "unsaved");
+}
+#[test]
+fn push_sync_same_name_updates_checked_out_or_background_source() {
+    for current in [true, false] {
+        let (f, dest, upstream, source) = push_fixture("topic", false);
+        if !current {
+            f.git(&["switch", "-c", "third"]);
+            f.save("a", "keep");
+        }
+        let q = f.request(push_to("topic", "topic"));
+        let p = f.preview(&q);
+        assert!(p.sync);
+        execute(&f.access, &q, &p.token, "").unwrap();
+        assert_eq!(
+            raw(dest.path(), &["log", "-1", "--format=%P", "topic"]),
+            format!("{source} {upstream}")
+        );
+        assert_eq!(
+            raw(dest.path(), &["rev-parse", "topic"]),
+            f.git(&["rev-parse", "topic"])
+        );
+        if current {
+            assert_eq!(f.git(&["status", "--porcelain"]), "");
+            assert!(f.dir().join("from_remote").exists());
+        } else {
+            assert_eq!(f.git(&["branch", "--show-current"]), "third");
+            assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "keep");
+        }
+    }
+}
+#[test]
+fn push_sync_fetches_missing_tip_and_stops_when_dirty_or_stale() {
+    let (f, server) = pull_fixture();
+    change_file(&server, "b", "one");
+    let q = f.request(push_to("topic", "topic"));
+    let p = f.preview(&q);
+    assert!(p.sync);
+    assert_eq!(f.git(&["rev-parse", "origin/topic"]), q.head);
+    change_file(&server, "b", "two");
+    assert!(execute(&f.access, &q, &p.token, "").is_err());
+    let p = f.preview(&q);
+    f.save("a", "keep");
+    assert!(execute(&f.access, &q, &p.token, "").is_err());
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), q.head);
+    assert_eq!(fs::read_to_string(f.dir().join("a")).unwrap(), "keep");
+    f.save("a", "base\n");
+    f.run(push_to("topic", "topic"));
+    assert_eq!(
+        f.git(&["rev-parse", "HEAD"]),
+        server.git(&["rev-parse", "HEAD"])
+    );
+}
+#[test]
+fn push_sync_conflicts_recheck_and_confirm_before_publish() {
+    for target in ["topic", "pre"] {
+        let (f, dest, upstream, source) = push_fixture(target, true);
+        let q = f.request(push_to("topic", target));
+        let p = f.preview(&q);
+        let result = execute(&f.access, &q, &p.token, target).unwrap();
+        let next = result.push_conflict.unwrap();
+        assert_eq!(next.plan.conflicts.len(), 1);
+        assert_eq!(f.git(&["rev-parse", "topic"]), source);
+        assert_eq!(raw(dest.path(), &["rev-parse", target]), upstream);
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+        let resolve = |content: &str| {
+            f.request(Action::PushMerge {
+                route: next.route.clone(),
+                resolution: Some(push_sync::Answer {
+                    original: next.plan.token.clone(),
+                    files: vec![Resolution {
+                        path: "a".into(),
+                        content: Some(content.into()),
+                    }],
+                }),
+            })
+        };
+        assert!(preview(&f.access, &resolve("<<<<<<< stale")).is_err());
+        let req = resolve("both\n");
+        let plan = f.preview(&req);
+        assert!(execute(&f.access, &resolve("other"), &plan.token, target).is_err());
+        if target == "pre" {
+            assert!(execute(&f.access, &req, &plan.token, "").is_err())
+        }
+        execute(&f.access, &req, &plan.token, target).unwrap();
+        assert_eq!(raw(dest.path(), &["show", &format!("{target}:a")]), "both");
+        assert_eq!(
+            f.git(&["worktree", "list", "--porcelain"])
+                .matches("worktree ")
+                .count(),
+            1
+        );
+        assert_eq!(
+            f.git(&["rev-parse", "topic"]),
+            if target == "topic" {
+                raw(dest.path(), &["rev-parse", target])
+            } else {
+                source
+            }
+        );
+    }
+}
+#[test]
+fn commit_and_push_sync_uses_new_commit_once() {
+    let (mut f, dest, upstream, source) = push_fixture("pre", false);
+    f.save("a", "selected change");
+    f.save("delete", "unselected");
+    let mut q = combined(&mut f, &["a"]);
+    if let Action::CommitAndPush { target, .. } = &mut q.action {
+        *target = "pre".into()
+    }
+    let p = f.preview(&q);
+    let res = execute(&f.access, &q, &p.token, "pre").unwrap();
+    assert_eq!(res.push_error, None);
+    assert_eq!(raw(dest.path(), &["rev-parse", "pre^1"]), upstream);
+    assert_eq!(
+        raw(dest.path(), &["rev-parse", "pre^2"]),
+        f.git(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(f.git(&["rev-parse", "HEAD^"]), source);
+    assert_eq!(raw(dest.path(), &["show", "pre:a"]), "selected change");
+    assert_eq!(raw(dest.path(), &["show", "pre:delete"]), "remove");
+}
+
+#[test]
+fn push_sync_keeps_commit_on_conflict_and_rejects_new_remote_after_editor() {
+    let (mut f, dest, upstream, source) = push_fixture("pre", true);
+    f.save("a", "new local change\n");
+    let mut q = combined(&mut f, &["a"]);
+    if let Action::CommitAndPush { target, .. } = &mut q.action {
+        *target = "pre".into()
+    }
+    let result = execute(&f.access, &q, &f.preview(&q).token, "pre").unwrap();
+    assert_eq!(result.push_error, None);
+    let response = serde_json::to_value(&result).unwrap();
+    let route = &response["pushConflict"]["route"];
+    let original = &response["pushConflict"]["plan"]["token"];
+    let committed = f.git(&["rev-parse", "HEAD"]);
+    assert_eq!(route["head"], committed);
+    assert_eq!(f.git(&["rev-parse", "HEAD^"]), source);
+    let make = |resolution: serde_json::Value| -> Request {
+        serde_json::from_value(
+            serde_json::json!({"path": f.path, "branch":"topic","head":committed,
+            "action":{"kind":"pushMerge","route":route,"resolution":resolution}}),
+        )
+        .unwrap()
+    };
+    let view = make(serde_json::Value::Null);
+    let feedback = feedback::preview(
+        &f.access,
+        &view,
+        original.as_str().unwrap(),
+        &feedback::Scope::Current {
+            current: 0,
+            total: 1,
+        },
+    )
+    .unwrap();
+    assert!(feedback.branch.contains("origin/pre"));
+    assert!(feedback.source.contains("topic"));
+    let req = make(
+        serde_json::json!({"original":original,"files":[{"path":"a","content":"resolved\n"}]}),
+    );
+    let plan = f.preview(&req);
+    f.git(&["switch", "upstream"]);
+    change_file(&f, "b", "another server change");
+    f.git(&["push", "origin", "HEAD:refs/heads/pre"]);
+    f.git(&["switch", "topic"]);
+    assert!(execute(&f.access, &req, &plan.token, "pre").is_err());
+    assert_eq!(raw(dest.path(), &["rev-parse", "pre^"]), upstream);
+    assert_eq!(f.git(&["rev-parse", "topic"]), committed);
+}
+#[test]
+fn push_sync_hook_rejection_does_not_leave_a_worktree_or_publish() {
+    let (f, dest, upstream, source) = push_fixture("develop-all", false);
+    let hook = f.dir().join(".git/hooks/pre-merge-commit");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let q = f.request(push_to("topic", "develop-all"));
+    let before = f.git(&["worktree", "list", "--porcelain"]);
+    assert!(execute(&f.access, &q, &f.preview(&q).token, "develop-all").is_err());
+    assert_eq!(f.git(&["worktree", "list", "--porcelain"]), before);
+    assert_eq!(f.git(&["rev-parse", "topic"]), source);
+    assert_eq!(raw(dest.path(), &["rev-parse", "develop-all"]), upstream);
 }

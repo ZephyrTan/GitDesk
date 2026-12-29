@@ -6,7 +6,8 @@ const original = document.querySelector("figcaption a");
 const examples = {
   review: [screenshot.alt, caption.textContent],
   again: ["只对照上次审阅后的免运费门槛变动", "AI 把免运费门槛从 199 改到 209，只需复审这一处。"],
-  branch: ["分支下拉框列出本地和远端分支", "输入分支名筛选。分支只在远端时，确认后创建同名本地跟踪分支。"],
+  history: ["合并详情列出第一父提交、来源和带入的提交", "逐个查看合并来源和带入的提交。时间精确到秒，分支名会标明依据。"],
+  branch: ["分支面板列出本地和远端分支、收藏和包含状态", "筛选本地、远端和收藏的分支，查看哪些分支的最新提交已包含在当前分支里。"],
   commit: ["勾选订单目录下两个文件，保留未选的暂存文件", "只勾选 orders 目录的 2 个文件，已暂存的 OrderSummary.vue 留到下次提交。"]
 };
 

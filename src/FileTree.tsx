@@ -1,12 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, FolderClosed, FolderOpen } from 'lucide-react'
+import { contextTrigger, type MenuPosition } from './ContextMenu'
 import { name } from './model'
-import { type Folder, type Tree, reveal, unfolded } from './tree'
+import { type Folder, type Tree, reveal, rowWindow, unfolded } from './tree'
 import './tree.css'
 
 type Props<T> = {
   tree: Tree<T>
+  folderMenu?: (path: string, position: MenuPosition) => void
   active?: string
+  revealId?: number
   limit: number
   renderFile: (file: T, depth: number) => ReactNode
   count: (folder: Folder) => string
@@ -15,30 +18,78 @@ type Props<T> = {
 export function indent(depth: number) {
   return 10 + Math.min(depth, 5) * 13
 }
-export function FileTree<T>({ tree, active, renderFile, count, checkbox, limit }: Props<T>) {
+export function FileTree<T>({
+  tree,
+  active,
+  revealId,
+  renderFile,
+  count,
+  checkbox,
+  folderMenu,
+  limit,
+}: Props<T>) {
   const [fold, setFold] = useState(() => new Set<string>())
-  const [max, setMax] = useState(limit)
+  const box = useRef<HTMLDivElement>(null)
+  const [range, setRange] = useState({ start: 0, end: limit })
+  const rowHeight = checkbox ? 36 : 30
   const lastActive = useRef<string>('')
   const rows = useMemo(() => unfolded(tree, fold), [tree, fold])
   useLayoutEffect(() => {
-    if (active) setFold((old) => reveal(old, active))
-  }, [active])
-  useLayoutEffect(() => {
-    if (!active) {
+    if (active) {
       lastActive.current = ''
+      setFold((old) => reveal(old, active))
+    }
+  }, [active, revealId])
+  useLayoutEffect(() => {
+    const el = box.current
+    const scroller = el?.closest<HTMLElement>('nav, .git-files')
+    if (!el || !scroller) return
+    const position = () =>
+      el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop
+    if (!active) lastActive.current = ''
+    if (active && lastActive.current !== active) {
+      const index = rows.findIndex((row) => row.kind === 'file' && row.path === active)
+      if (index >= 0) {
+        lastActive.current = active
+        const y = position() + index * rowHeight
+        if (y < 0) scroller.scrollTop += y
+        else if (y + rowHeight > scroller.clientHeight)
+          scroller.scrollTop += y + rowHeight - scroller.clientHeight
+      }
+    }
+    if (rows.length <= limit) {
+      setRange((prev) => (prev.start === 0 && prev.end === limit ? prev : { start: 0, end: limit }))
       return
     }
-    if (active === lastActive.current) return
-    const index = rows.findIndex((row) => row.kind === 'file' && row.path === active)
-    if (index >= max) setMax(index + limit)
-    else if (index >= 0) {
-      lastActive.current = active
-      document.querySelector('.file.selected')?.scrollIntoView({ block: 'nearest' })
+    const update = () => {
+      const bounds = rowWindow(rows.length, position(), scroller.clientHeight, rowHeight, limit)
+      setRange((prev) => (prev.start === bounds.start && prev.end === bounds.end ? prev : bounds))
     }
-  }, [active, max, rows])
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(scroller)
+    // In the sidebar, a fold above this repository also moves the viewport.
+    if (!checkbox) {
+      for (const section of scroller.children) {
+        if (section.contains(el)) break
+        observer.observe(section)
+      }
+    }
+    scroller.addEventListener('scroll', update, { passive: true })
+    return () => {
+      scroller.removeEventListener('scroll', update)
+      observer.disconnect()
+    }
+  }, [active, revealId, rows, rowHeight, limit, !!checkbox])
+  const first = Math.min(range.start, Math.max(0, rows.length - limit))
+  const end = Math.min(rows.length, range.end)
   return (
-    <>
-      {rows.slice(0, max).map((row) => {
+    <div
+      ref={box}
+      className="file-window"
+      style={{ paddingTop: first * rowHeight, paddingBottom: (rows.length - end) * rowHeight }}
+    >
+      {rows.slice(first, end).map((row) => {
         if (row.kind === 'file')
           return <Fragment key={'file:' + row.path}>{renderFile(row.value, row.depth)}</Fragment>
         const closed = fold.has(row.path)
@@ -48,6 +99,7 @@ export function FileTree<T>({ tree, active, renderFile, count, checkbox, limit }
             {checkbox?.(row)}
             <button
               type="button"
+              {...(folderMenu ? contextTrigger((position) => folderMenu(row.path, position)) : {})}
               title={row.path}
               aria-expanded={!closed}
               onClick={() => {
@@ -65,11 +117,6 @@ export function FileTree<T>({ tree, active, renderFile, count, checkbox, limit }
           </div>
         )
       })}
-      {rows.length > max && (
-        <button className="more" onClick={() => setMax(max + limit)}>
-          显示更多 · 剩余 {rows.length - max} 项
-        </button>
-      )}
-    </>
+    </div>
   )
 }
