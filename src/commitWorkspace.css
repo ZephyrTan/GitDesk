@@ -1,0 +1,301 @@
+.mixed-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mixed-file button {
+  background: var(--workspace-bg);
+  color: var(--text-link);
+  padding: 4px 7px;
+}
+.commit-container:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.commit-body .git-heading .view-change {
+  gap: 4px;
+}
+.commit-workspace {
+  display: grid;
+  grid-template-columns: minmax(385px, 45%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.commit-workspace.compact-workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+.expanded-workspace .commit-body,
+.commit-workspace:not(.compact-workspace) .preview-back {
+  display: none;
+}
+.commit-workspace .commit-body {
+  min-width: 0;
+  padding: 12px 14px;
+  gap: 9px;
+}
+.commit-workspace:not(.compact-workspace) .commit-body {
+  border-right: 1px solid var(--line);
+}
+.commit-body .git-heading {
+  gap: 4px;
+}
+.commit-body .git-heading h3 {
+  font-size: 16px;
+  white-space: nowrap;
+}
+.commit-body .git-heading h3 small {
+  font-weight: 500;
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.commit-filter,
+.commit-message-meta,
+.candidate-head,
+.candidate-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.commit-filter .search {
+  flex: 1;
+  min-width: 60px;
+  font-size: 12px;
+  gap: 5px;
+  padding: 0 8px;
+}
+.commit-filter > button,
+.scope-back,
+.git-files .git-empty button {
+  color: var(--text-link);
+  font-size: 12px;
+  padding: 5px 6px;
+}
+.commit-filter > button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--accent-text);
+}
+.commit-body .git-file {
+  padding-right: 4px;
+  gap: 5px;
+  align-items: center;
+}
+.commit-body .git-file.highlight {
+  box-shadow: inset 3px 0 var(--blue);
+  background: var(--surface-inset);
+}
+.commit-body .git-file.chosen {
+  background: var(--surface-info);
+}
+.commit-body .git-file.chosen .inspect-file small {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.commit-body .git-file input {
+  width: 17px;
+  height: 17px;
+}
+.commit-body .git-file .inspect-file {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+  padding: 0 4px;
+  color: var(--text-strong);
+  height: 30px;
+}
+.commit-body .git-file .inspect-file span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-size: 12.5px;
+}
+.commit-body .git-file .inspect-file b {
+  font-size: 11px;
+}
+.commit-body .git-file .inspect-file small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.commit-body .git-file .pick-blocks {
+  width: 25px;
+  height: 25px;
+  justify-content: center;
+  padding: 0;
+}
+.commit-body .git-file .review-status {
+  padding: 5px 2px;
+  gap: 1px;
+  min-width: 58px;
+  font-size: 11.5px;
+  justify-content: flex-end;
+}
+.commit-body .tree-folder button {
+  min-height: 30px;
+}
+.commit-body .git-files {
+  min-height: 112px;
+  overscroll-behavior: contain;
+}
+.commit-body .git-files .git-empty {
+  align-content: center;
+  gap: 8px;
+}
+.commit-body .hidden-count {
+  font-size: 12px;
+  color: var(--caution);
+}
+.commit-message-meta {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.commit-body .git-field {
+  gap: 5px;
+}
+.commit-body .git-field textarea {
+  font-size: 13px;
+  padding: 9px 11px;
+  height: clamp(70px, 11vh, 115px);
+  border-color: var(--stroke);
+  background: var(--workspace-bg);
+}
+.commit-body .ai-heading {
+  gap: 5px;
+}
+.commit-body .ai-scope {
+  font-size: 11.5px;
+}
+.candidate-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.candidate-head {
+  gap: 7px;
+  padding: 0 14px;
+  height: 48px;
+  flex: none;
+}
+.candidate-head .review-file {
+  flex: none;
+}
+.candidate-step {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.candidate-step small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.candidate-step button.icon {
+  width: 23px;
+  height: 26px;
+}
+.candidate-head > span:not(.file-glyph) {
+  color: var(--text-strong);
+  font-weight: 570;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+  flex: 1;
+}
+.review-file,
+.candidate-meta button {
+  font-size: 12px;
+  padding: 4px 6px;
+  color: var(--text-link);
+  gap: 4px;
+}
+.candidate-meta {
+  flex: none;
+  background: var(--pale);
+  border-block: 1px solid var(--line);
+  padding: 5px 12px;
+  min-height: 37px;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.candidate-meta > span:first-child {
+  font-size: 11.5px;
+  background: var(--surface-raised);
+  color: var(--text-label);
+  margin-right: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.candidate-meta > label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--text-strong);
+  margin-right: 5px;
+}
+.candidate-meta > label input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+  margin: 0;
+}
+.candidate-meta > label.included {
+  color: var(--positive);
+}
+.candidate-preview {
+  container-type: inline-size;
+}
+@container (max-width:410px) {
+  .candidate-step small {
+    display: none;
+  }
+  .candidate-meta {
+    gap: 4px;
+    padding: 4px 8px;
+    flex-wrap: wrap;
+  }
+  .candidate-head {
+    padding-inline: 8px;
+    gap: 3px;
+  }
+}
+.candidate-meta small {
+  white-space: nowrap;
+  font-size: 11px;
+}
+.candidate-notice {
+  padding: 7px 12px;
+  color: var(--caution);
+  background: var(--surface-caution);
+  line-height: 1.6;
+  font-size: 12px;
+}
+@media (max-height: 700px) {
+  .commit-workspace .commit-body {
+    padding: 8px 12px;
+    gap: 5px;
+  }
+  .commit-body .git-field textarea {
+    min-height: 60px;
+    height: 60px;
+  }
+  .commit-body .commit-target .branch-combo input {
+    height: 30px;
+  }
+}

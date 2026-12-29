@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fileTree, reveal, unfolded, type Folder } from '../src/tree.ts'
+import { fileTree, reveal, unfolded, rowWindow, type Folder } from '../src/tree.ts'
 import { candidates, bulkEligible, folderSelection, selectedFiles } from '../src/git.ts'
 import { items } from '../src/model.ts'
 import { demo } from '../src/demo.ts'
@@ -66,4 +66,12 @@ test('individual file toggles produce a mixed parent and can restore full select
   assert.equal(get(full).total, 3)
   assert.equal(get(full).toggle().size, 0)
   assert.ok(list.every((f) => !f.item.approved))
+})
+test('file tree keeps the viewport bounded when revealing the last of 10,000 files', () => {
+  for (const y of [0, 100, 50000, 150000, 299490]) {
+    const { start, end } = rowWindow(10000, -y, 510, 30, 120)
+    assert.ok(start * 30 <= y && end * 30 >= y + 510)
+    assert.ok(end - start <= 120)
+  }
+  assert.deepEqual(rowWindow(2, 800, 510, 30, 120), { start: 0, end: 2 })
 })

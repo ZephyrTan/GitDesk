@@ -12,7 +12,7 @@
 }
 .rc-count {
   font-weight: 550;
-  color: #24559e;
+  color: var(--text-link, #24559e);
   font-variant-numeric: tabular-nums;
 }
 .rc-tools,
@@ -30,7 +30,7 @@
   background: var(--pale);
 }
 .rc-rule {
-  border-left: 1px solid #cdd8e4;
+  border-left: 1px solid var(--stroke, #cdd8e4);
   height: 17px;
 }
 .rc-tools button,
@@ -40,13 +40,13 @@
   font-weight: 550;
   padding: 7px 10px;
   gap: 5px;
-  color: #284366;
+  color: var(--text-label, #284366);
 }
 .rc-tools button[aria-pressed='true'],
 .rc-line button,
 .ai-trigger {
-  background: #e9f1ff;
-  color: #174caf;
+  background: var(--surface-info, #e9f1ff);
+  color: var(--text-link, #174caf);
 }
 .rc-tools b {
   font-variant-numeric: tabular-nums;
@@ -55,7 +55,7 @@
 .rc-base {
   max-height: 20vh;
   overflow: auto;
-  background: #f3f6fb;
+  background: var(--surface-inset, #f3f6fb);
   padding: 10px 22px;
   border-bottom: 1px solid var(--line);
   gap: 28px;
@@ -85,12 +85,12 @@
 .rc-head code,
 .rc-head span {
   font-size: 12px;
-  color: #4c5f78;
+  color: var(--text-label, #4c5f78);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .rc-head .rc-ok {
-  color: #126644;
+  color: var(--positive, #126644);
 }
 .rc-line {
   min-height: 39px;
@@ -135,23 +135,23 @@
   padding: 9px 16px;
 }
 .rc-grid .rc-context {
-  color: #56697e;
+  color: var(--text-label, #56697e);
   padding-block: 6px;
 }
 .rc-grid .rc-change {
   font-size: 13px;
 }
 .rc-side.ours .rc-change {
-  background: #e9f3ff;
+  background: var(--surface-info, #e9f3ff);
   border-left: 3px solid #487fd2;
 }
 .rc-side.theirs .rc-change {
-  background: #e2f6ee;
+  background: var(--surface-positive, #e2f6ee);
   border-left: 3px solid #2e9367;
 }
 .rc-side.theirs .rc-line button {
-  color: #11603e;
-  background: #e1f5eb;
+  color: var(--positive, #11603e);
+  background: var(--surface-positive, #e1f5eb);
 }
 .rc-grid textarea {
   display: block;
@@ -159,15 +159,15 @@
   margin: 0 8px;
   padding: 9px 10px;
   resize: vertical;
-  border-color: #94b8ee;
+  border-color: var(--stroke-focus, #94b8ee);
   border-radius: 6px;
-  color: #192738;
-  background: #fbfdff;
+  color: var(--text-strong, #192738);
+  background: var(--surface-inset, #fbfdff);
 }
 .rc-grid em,
 .rc-deleted,
 .rc-body strong {
-  color: #91440d;
+  color: var(--caution, #91440d);
   font:
     500 13px -apple-system,
     sans-serif;
@@ -202,10 +202,10 @@
 .ai-notice {
   font-size: 12px;
   font-weight: 400;
-  color: #36614a;
+  color: var(--positive, #36614a);
 }
 .ai-notice.stale {
-  color: #944500;
+  color: var(--caution, #944500);
 }
 .ai-sheet[open] {
   display: flex;
@@ -214,7 +214,7 @@
   max-height: 85vh;
 }
 .ai-sheet::backdrop {
-  background: #1224456b;
+  background: var(--shade, #1224456b);
 }
 .ai-sheet article {
   max-height: none;
@@ -224,8 +224,8 @@
 .ai-diff {
   padding: 12px;
   border-radius: 8px;
-  background: #f3f6fa;
-  color: #253e60;
+  background: var(--surface-inset, #f3f6fa);
+  color: var(--text-label, #253e60);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -263,7 +263,7 @@
 }
 .rc-summary summary {
   cursor: pointer;
-  color: #174caf;
+  color: var(--text-link, #174caf);
   overflow-wrap: anywhere;
 }
 .rc-summary pre {
@@ -271,8 +271,8 @@
 }
 .ai-trigger:disabled {
   opacity: 1;
-  color: #576982;
-  background: #eef2f8;
+  color: var(--text-label, #576982);
+  background: var(--surface-raised, #eef2f8);
 }
 .ai-scope {
   margin-left: auto;
@@ -289,8 +289,8 @@
   min-height: max(100px, calc(1.7em * var(--rc-lines) + 20px));
 }
 .rc-tools .ai-trigger {
-  color: #164eac;
-  border: 1px solid #cfdefa;
+  color: var(--text-link, #164eac);
+  border: 1px solid var(--stroke, #cfdefa);
 }
 .rc-reason {
   display: flex;
@@ -299,9 +299,9 @@
   padding: 10px 20px;
   font-size: 13px;
   line-height: 1.55;
-  background: #f1f6ff;
-  border-bottom: 1px solid #d9e5f8;
-  color: #214169;
+  background: var(--surface-info, #f1f6ff);
+  border-bottom: 1px solid var(--stroke, #d9e5f8);
+  color: var(--text-label, #214169);
   overflow: auto;
   max-height: 14vh;
   overflow-wrap: anywhere;
@@ -310,7 +310,7 @@
   -webkit-user-select: text;
 }
 .rc-reason b {
-  color: #174caf;
+  color: var(--text-link, #174caf);
   white-space: nowrap;
 }
 .ai-sheet .ai-diff {
@@ -319,7 +319,7 @@
 }
 .rc-head .rc-ai-status,
 .ai-section {
-  color: #164ca8;
+  color: var(--text-link, #164ca8);
   font-weight: 600;
 }
 .rc-line .rc-ai-confirm {

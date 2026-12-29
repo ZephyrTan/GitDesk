@@ -13,8 +13,8 @@ pub struct Layout {
 pub fn valid_panes(mut panes: Panes) -> Panes {
     panes.retain(|key, v| match key.as_str() {
         "diff" | "ours" | "theirs" => *v > 0.0 && *v < 1.0,
-        "files" | "operations" | "scripts" | "dock" | "gitWidth" | "gitHeight" | "mergeWidth"
-        | "mergeHeight" => (1.0..=65536.0).contains(v),
+        "files" | "operations" | "scripts" | "dock" | "parked" | "gitWidth" | "gitHeight"
+        | "mergeWidth" | "mergeHeight" => (1.0..=65536.0).contains(v),
         _ => false,
     });
     panes
@@ -59,11 +59,21 @@ mod tests {
         let mut state = Layout::read(&path);
         assert_eq!(state.window, None);
         state.window = Some([1380, 820]);
-        state.panes = Panes::from([("dock".into(), 340.), ("diff".into(), 0.6)]);
+        state.panes = Panes::from([
+            ("dock".into(), 340.),
+            ("diff".into(), 0.6),
+            ("parked".into(), 385.),
+        ]);
         state.write(&path).unwrap();
         let mut again = Layout::read(&path);
         assert_eq!(again.window, state.window);
         assert_eq!(again.panes, state.panes);
+        again.panes.remove("parked");
+        again.write(&path).unwrap();
+        assert_eq!(
+            Layout::read(&path).panes,
+            Panes::from([("dock".into(), 340.), ("diff".into(), 0.6)])
+        );
         again.panes.remove("diff");
         again.write(&path).unwrap();
         assert_eq!(

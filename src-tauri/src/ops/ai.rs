@@ -137,6 +137,7 @@ fn minimize(paths: &str, patch: &str, reviewing: bool) -> Result<(String, usize,
 
 pub fn input(access: &Access, q: &Request) -> Result<Input> {
     if let Action::Suggest {
+        push,
         source,
         original,
         file,
@@ -144,8 +145,14 @@ pub fn input(access: &Access, q: &Request) -> Result<Input> {
     } = &q.action
     {
         let merge = Request {
-            action: Action::Merge {
-                source: source.clone(),
+            action: match push {
+                Some(route) => Action::PushMerge {
+                    route: route.clone(),
+                    resolution: None,
+                },
+                None => Action::Merge {
+                    source: source.clone(),
+                },
             },
             ..q.clone()
         };

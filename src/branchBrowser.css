@@ -1,0 +1,316 @@
+.branch-last {
+  margin-bottom: 15px;
+}
+.branch-last small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.branch-compare {
+  padding: 10px 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.branch-compare > small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.branch-compare > div:not(.read-error) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin-top: 5px;
+}
+.branch-compare button span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-family: Menlo, monospace;
+}
+.branch-compare button small {
+  color: var(--positive);
+}
+.branch-compare button {
+  font-size: 12px;
+  justify-content: flex-start;
+  gap: 7px;
+  color: var(--text-label);
+  padding: 5px 6px;
+  flex: 1;
+}
+.branch-compare button strong {
+  color: var(--blue);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 610;
+}
+.branch-compare button svg {
+  color: var(--muted);
+}
+.branch-compare .read-error {
+  padding: 6px 0;
+}
+.git-content.branch-workspace {
+  gap: 14px;
+  padding: 14px 18px;
+}
+.branch-workspace:not(.creating) {
+  padding: 14px 0 0;
+  overflow: hidden;
+}
+.branch-workspace:not(.creating) > .branch-options {
+  margin: 0 18px;
+}
+.branch-browser {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(245px, 44%) minmax(0, 1fr);
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.branch-navigator,
+.branch-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.branch-navigator {
+  border-right: 1px solid var(--line);
+}
+.branch-navigator > .search {
+  margin: 14px 14px 8px;
+  height: 35px;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.branch-filters {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  padding: 0 14px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.branch-filters button,
+.branch-end button {
+  font-size: 12px;
+  padding: 4px 7px;
+  color: var(--muted);
+  gap: 4px;
+}
+.branch-filters button[aria-pressed='true'] {
+  font-weight: 600;
+  background: var(--selected);
+  color: var(--accent-text);
+}
+.branch-coverage {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-height: 36px;
+  padding: 4px 14px;
+  background: var(--pale);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.branch-coverage button,
+.branch-items .git-empty button {
+  padding: 5px 8px;
+  font-size: 12px;
+  gap: 5px;
+}
+.branch-coverage button b {
+  font-size: 11.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.branch-coverage button[aria-pressed='true'] {
+  background: var(--workspace-bg);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow:
+    0 1px 3px var(--line),
+    0 0 0 1px var(--line);
+}
+.branch-items .git-empty button {
+  display: block;
+  margin: 5px auto;
+  color: var(--text-link);
+}
+.branch-explanation {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.branch-compare > small {
+  font-weight: 550;
+  color: var(--text-label);
+}
+.branch-last small {
+  font-variant-numeric: tabular-nums;
+}
+.branch-items,
+.branch-detail {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.branch-items {
+  flex: 1;
+  padding: 6px;
+}
+.branch-items [role='option'] {
+  padding: 10px 9px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  color: var(--text-label);
+  gap: 8px;
+  font:
+    12.5px Menlo,
+    monospace;
+}
+.branch-items [role='option'] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.branch-items [role='option'][aria-selected='true'] {
+  background: var(--selected);
+  color: var(--accent-text);
+}
+.branch-items [role='option'] small {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font:
+    11.5px -apple-system,
+    sans-serif;
+  color: var(--muted);
+}
+.branch-items [role='option'] small:has(svg) {
+  color: var(--positive);
+  font-weight: 600;
+}
+.branch-items .more {
+  width: 100%;
+  color: var(--text-link);
+  font-size: 12px;
+  padding: 8px;
+}
+.branch-profile {
+  padding: 16px 20px;
+  flex: 1;
+}
+.branch-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.branch-kind .icon {
+  width: 28px;
+  height: 26px;
+}
+.branch-kind .icon[aria-pressed='true'],
+.favorite-icon {
+  color: var(--caution);
+}
+.branch-profile h3 {
+  margin: 8px 0;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--text-strong);
+  font-family: Menlo, monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.branch-profile p,
+.branch-profile h3,
+.branch-last small {
+  overflow-wrap: anywhere;
+}
+.branch-subject {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.switch-block {
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.switch-block .primary {
+  height: 34px;
+  padding: 0 12px;
+}
+.branch-links {
+  display: flex;
+  flex-direction: column;
+  margin: 16px -8px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.branch-links button {
+  justify-content: flex-start;
+  color: var(--text-label);
+  font-size: 13px;
+  padding: 9px;
+  gap: 9px;
+}
+.branch-links button svg {
+  color: var(--blue);
+}
+.branch-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: var(--pale);
+  border-top: 1px solid var(--line);
+  padding: 8px 14px;
+}
+.branch-end small {
+  flex: 1;
+}
+.branch-end button {
+  color: var(--text-link);
+  margin-left: auto;
+}
+@media (max-width: 1020px) {
+  .branch-coverage {
+    padding-inline: 9px;
+    gap: 2px;
+  }
+  .branch-coverage button {
+    padding-inline: 5px;
+  }
+  .branch-profile {
+    padding: 12px;
+  }
+  .branch-filters {
+    padding: 0 10px 8px;
+    gap: 2px;
+  }
+  .branch-filters button {
+    padding: 4px;
+  }
+  .branch-end {
+    padding: 6px 10px;
+  }
+}

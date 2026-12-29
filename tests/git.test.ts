@@ -5,15 +5,42 @@ import {
   bulkEligible,
   mrDraft,
   confirmationFor,
+  matchesCommitDraft,
   candidateId,
   candidates,
   selectedFiles,
+  branchCompletion,
   matchingBranches,
   switchChoices,
   mockInfo,
   mockPlan,
+  pullFrom,
+  pushChoices,
+  pushSides,
+  pushLabel,
 } from '../src/git.ts'
 import { items } from '../src/model.ts'
+
+test('a commit preview stays bound to the original draft, file versions, message and push destination', () => {
+  const draft = { key: 'repo/branch/base/single', fingerprint: 'head/files/blocks' }
+  const action = {
+    kind: 'commitAndPush' as const,
+    files: [],
+    message: '提交说明',
+    remote: 'origin',
+    target: 'feature',
+  }
+  const current = { ...draft, message: ' 提交说明 ', remote: 'origin', target: 'feature' }
+  assert.ok(matchesCommitDraft({ action, draft }, current))
+  assert.ok(!matchesCommitDraft({ action }, current))
+  for (const field of ['key', 'fingerprint', 'message', 'remote', 'target']) {
+    assert.ok(!matchesCommitDraft({ action, draft }, { ...current, [field]: 'changed' }), field)
+  }
+  const local = { kind: 'commit' as const, files: [], message: action.message }
+  assert.ok(matchesCommitDraft({ action: local, draft }, { ...current, remote: 'fork' }))
+  assert.ok(!matchesCommitDraft({ action: local, draft }, { ...current, key: 'repo/branch/base/all' }))
+  assert.ok(matchesCommitDraft({ action: { kind: 'fetch', remote: 'origin' } }, current))
+})
 
 test('commit only offers pending work in the chosen repository, including new files', () => {
   const { reviews } = demo(0)
@@ -65,7 +92,12 @@ test('changed versions are deselected and notes require individual selection', (
 
 test('demo push is preview-only and points at the current branch', () => {
   const repo = demo(0).reviews[0]
-  const plan = mockPlan(mockInfo(repo), { kind: 'push', remote: 'origin' })
+  const plan = mockPlan(mockInfo(repo), {
+    kind: 'push',
+    remote: 'origin',
+    source: repo.branch,
+    target: repo.branch,
+  })
   assert.equal(plan.target, 'origin/' + repo.branch)
   assert.ok(plan.blocked)
   assert.equal(plan.token, '')
@@ -124,7 +156,13 @@ test('MR starts at prod with the current HEAD subject and only updates untouched
 test('combined preview separates the selected paths from previous commits and cannot publish demo data', () => {
   const info = mockInfo(demo(0).reviews[0])
   const files = [{ path: 'one.txt', version: '1', stageVersion: '' }]
-  const plan = mockPlan(info, { kind: 'commitAndPush', remote: 'review', files, message: '只选一个文件' })
+  const plan = mockPlan(info, {
+    kind: 'commitAndPush',
+    remote: 'review',
+    target: info.branch,
+    files,
+    message: '只选一个文件',
+  })
   assert.equal(plan.target, 'review/' + info.branch)
   assert.deepEqual(plan.files, ['one.txt'])
   assert.equal(plan.commits.length, info.history.length)
@@ -201,8 +239,116 @@ test('MR confirms the exact preview target without retyping, other protected wri
   assert.equal(confirmationFor(action, plan, ''), 'pre')
   assert.equal(confirmationFor({ ...action, target: 'prod' }, plan, ''), null)
   assert.equal(confirmationFor(action, { ...plan, blocked: '已有 MR' }, ''), null)
-  const push = { kind: 'push', remote: 'origin' } as const
+  const push = { kind: 'push', remote: 'origin', source: plan.branch, target: plan.branch } as const
   assert.equal(confirmationFor(push, plan, ''), null)
   assert.equal(confirmationFor(push, plan, plan.branch), plan.branch)
   assert.equal(confirmationFor({ kind: 'merge', source: 'feature' }, plan, 'pre'), null)
+})
+
+test('pull selects the actual upstream without redirecting a different remote', () => {
+  const info = {
+    ...mockInfo(demo(0).reviews[0]),
+    remotes: ['team', 'origin'],
+    upstream: { remote: 'team', branch: 'feature/review' },
+  }
+  assert.deepEqual(pullFrom(info), info.upstream)
+  assert.deepEqual(pullFrom(info, 'origin'), { remote: 'origin', branch: info.branch })
+  assert.deepEqual(pullFrom({ ...info, upstream: null }), { remote: 'origin', branch: info.branch })
+  assert.equal(pullFrom(undefined).remote, '')
+})
+
+test('Tab accepts only an explicit highlight or the sole filtered branch', () => {
+  const options = ['prod', 'production', 'release/mobile'].map((value) => ({ label: value, value }))
+  const many = matchingBranches(options, 'pro')
+  assert.equal(branchCompletion(many, 'pro', -1), -1)
+  assert.equal(branchCompletion(many, 'pro', 1), 1)
+  assert.equal(branchCompletion(many, 'pro', 8), -1)
+  const one = matchingBranches(options, 'MOBILE')
+  assert.equal(branchCompletion(one, 'MOBILE', -1), 0)
+  assert.equal(branchCompletion(one, '', -1), -1)
+  assert.equal(branchCompletion(one, ' ', 0), 0)
+  assert.equal(branchCompletion([], 'unknown', -1), -1)
+  assert.equal(branchCompletion([{ value: '' }], '当前', -1), -1)
+})
+
+test('a protected pull still requires an exact branch and an unblocked preview', () => {
+  const info = { ...mockInfo(demo(0).reviews[0]), branch: 'main' }
+  const action = { kind: 'pull' as const, remote: 'origin', source: 'main' }
+  const plan = { ...mockPlan(info, action), protect: true, blocked: '' }
+  for (const input of ['', 'ma', 'origin/main', 'MAIN', 'main ']) {
+    assert.equal(confirmationFor(action, plan, input), null)
+  }
+  assert.equal(confirmationFor(action, plan, 'main'), 'main')
+  assert.equal(confirmationFor(action, { ...plan, blocked: 'stale' }, 'main'), null)
+})
+
+test('push choices only include local heads and branches of the exact selected remote', () => {
+  const info = mockInfo(demo(0).reviews[0])
+  info.refs.push('refs/remotes/origin/HEAD', 'refs/remotes/origin-2/release/v2', 'refs/tags/t1')
+  const { local, targets } = pushChoices(info, 'origin')
+  assert.deepEqual(
+    local.map((x) => x.value),
+    [info.branch, 'main', 'feature/shipping'],
+  )
+  assert.equal(local[0].hint, '当前分支')
+  assert.deepEqual(
+    targets.map((x) => x.value),
+    ['main', 'feature/delivery'],
+  )
+  assert.deepEqual(
+    pushChoices(info, 'origin-2').targets.map((x) => x.value),
+    ['release/v2'],
+  )
+  assert.deepEqual(pushChoices(info, 'elsewhere').targets, [])
+  assert.equal(branchCompletion(matchingBranches(local, 'shipp'), 'shipp', -1), 0)
+})
+
+test('push previews and protected confirmations use the exact selected destination', () => {
+  const info = mockInfo(demo(0).reviews[0])
+  const push = { kind: 'push', source: 'feature/shipping', target: 'main', remote: 'origin' } as const
+  const plan = { ...mockPlan(info, push), guard: 'main', protect: true, blocked: '' }
+  assert.equal(plan.branch, push.source)
+  assert.equal(plan.target, 'origin/main')
+  assert.equal(confirmationFor(push, plan, info.branch), null)
+  assert.equal(confirmationFor(push, plan, push.source), null)
+  assert.equal(confirmationFor(push, plan, 'main'), 'main')
+  const combined = mockPlan(info, {
+    kind: 'commitAndPush',
+    remote: 'other',
+    target: 'release/v2',
+    message: 'fixture',
+    files: [],
+  })
+  assert.equal(combined.branch, info.branch)
+  assert.equal(combined.target, 'other/release/v2')
+})
+
+test('push sync keeps the actual destination on the correct side of the conflict editor', () => {
+  const route = {
+    branch: 'third',
+    head: 'a',
+    source: 'fix',
+    target: 'develop-all',
+    local: 'b',
+    upstream: 'c',
+    remote: 'team',
+  }
+  assert.deepEqual(pushSides(route), { left: 'team/develop-all', right: 'fix' })
+  assert.deepEqual(pushSides({ ...route, target: 'fix' }), { left: 'fix', right: 'team/fix' })
+  const action = { kind: 'push', remote: 'team', target: 'develop-all', source: 'fix' } as const
+  const plan = {
+    ...mockPlan(mockInfo(demo(0).reviews[0]), action),
+    sync: true,
+    protect: true,
+    guard: 'develop-all',
+    blocked: '',
+  }
+  assert.equal(pushLabel(action, plan), '先拉取再推送')
+  assert.equal(
+    pushLabel({ ...action, kind: 'commitAndPush', files: [], message: 'local' }, plan),
+    '提交、拉取并推送',
+  )
+  assert.equal(pushLabel(action, { ...plan, sync: false }), '推送')
+  assert.equal(confirmationFor({ kind: 'pushMerge', route }, plan, 'third'), null)
+  assert.equal(confirmationFor({ kind: 'pushMerge', route }, plan, 'develop-all'), 'develop-all')
 })

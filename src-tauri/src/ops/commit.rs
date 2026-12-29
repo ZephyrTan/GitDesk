@@ -86,6 +86,33 @@ pub(super) fn selection(
     Ok((selected, labels))
 }
 
+// The review baseline may be a branch fork, whereas a commit always starts
+// at HEAD. Reuse selection so partial hunks and staged-only content agree.
+pub fn candidate_diff(access: &Access, q: &super::Request) -> Result<repo::Detail> {
+    let super::Action::Commit { files, .. } = &q.action else {
+        return Err(STALE.into());
+    };
+    if files.len() != 1 {
+        return Err(STALE.into());
+    }
+    let r = access.open(&q.path)?;
+    if r.branch()? != q.branch || r.head()? != q.head {
+        return Err(STALE.into());
+    }
+    let (mut selected, _) = selection(&r, access, files)?;
+    let Selected { mut file, partial } = selected.pop().ok_or(STALE)?;
+    file.old.clone_from(&file.head);
+    file.old_mode.clone_from(&file.head_mode);
+    let mut detail = repo::detail(&q.path, &file, file.staged)?;
+    if let Some(after) = partial {
+        detail.after = after;
+    }
+    if r.head()? != q.head || r.branch()? != q.branch {
+        return Err(STALE.into());
+    }
+    Ok(detail)
+}
+
 // Own only the lock created here. Git's normal index stays untouched until the commit succeeds.
 struct IndexLock(PathBuf, bool);
 impl Drop for IndexLock {

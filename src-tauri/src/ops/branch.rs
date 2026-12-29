@@ -76,7 +76,7 @@ pub(super) fn execute(r: &Repository, p: &Preview, action: &Action) -> Result<St
     ];
     let mut track = None;
     match action {
-        Action::Create { .. } => args.extend(["--no-track", "-c", &p.target, &p.head]),
+        Action::Create { .. } => args.extend(["--no-track", "-c", &p.target, &p.other]),
         Action::Switch { source } if source.starts_with("refs/remotes/") => {
             // -c (never -C) lets Git enforce name collisions and worktree locks.
             args.extend(["--track=direct", "-c", &p.target, "--", source]);

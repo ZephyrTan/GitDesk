@@ -251,15 +251,12 @@ pub(super) fn git_node(root: &Path, preference: Option<&str>) -> Result<Option<P
 
 // Load nvm only on demand, using the signed bundle's startup script. No
 // per-session file is created and no project-controlled startup code runs.
-fn shell_init(cmd: &mut Command, shell_dir: &Path) -> Result<()> {
+fn shell_init(cmd: &mut Command, shell_dir: Option<&Path>) -> Result<()> {
     if cmd.get_program() != "/bin/zsh" {
         return Ok(());
     }
     if let Some(dir) = nvm_dir().filter(|dir| dir.join("nvm.sh").is_file()) {
-        let rc = small_file(&shell_dir.join(".zshrc"), 4096)?;
-        if rc != include_bytes!("../../../shell/.zshrc") {
-            return Err("终端启动脚本不一致，请检查 GitDesk 安装包。".into());
-        }
+        let shell_dir = verified_shell_dir(shell_dir)?;
         cmd.args(["-d", "-i"])
             .env("ZDOTDIR", shell_dir)
             .env("NVM_DIR", dir);
@@ -267,6 +264,16 @@ fn shell_init(cmd: &mut Command, shell_dir: &Path) -> Result<()> {
         cmd.args(["-f", "-i"]);
     }
     Ok(())
+}
+
+fn verified_shell_dir(shell_dir: Option<&Path>) -> Result<&Path> {
+    const MISSING: &str = "缺少终端启动资源，请从完整的 GitDesk.app 打开项目终端。";
+    let dir = shell_dir.ok_or(MISSING)?;
+    let rc = small_file(&dir.join(".zshrc"), 4096).map_err(|_| MISSING)?;
+    if rc != include_bytes!("../../../shell/.zshrc") {
+        return Err("终端启动脚本不一致，请检查 GitDesk 安装包。".into());
+    }
+    Ok(dir)
 }
 
 pub fn tools(access: &Access, path: &str) -> Result<Tools> {
@@ -409,6 +416,25 @@ mod tests {
         fs::write(dir.join(CLI), "").unwrap();
         fs::write(dir.join("bin/npm"), "").unwrap();
     }
+    #[test]
+    fn unavailable_terminal_resource_is_local_to_the_shell_and_never_uses_a_project_script() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let state = Sessions::new(None);
+        state.shutdown();
+        for missing in [None, Some(dir)] {
+            assert!(verified_shell_dir(missing)
+                .unwrap_err()
+                .contains("完整的 GitDesk.app"));
+        }
+        fs::write(dir.join(".zshrc"), b"unexpected content").unwrap();
+        assert!(verified_shell_dir(Some(dir))
+            .unwrap_err()
+            .contains("不一致"));
+        fs::write(dir.join(".zshrc"), include_bytes!("../../../shell/.zshrc")).unwrap();
+        assert_eq!(verified_shell_dir(Some(dir)).unwrap(), dir);
+    }
+
     #[test]
     fn follows_only_nvm_installations_and_aliases() {
         let t = tempfile::tempdir().unwrap();
@@ -571,7 +597,7 @@ mod tests {
             let version = label(*v);
             let manifest = serde_json::json!({"name":"fixture","version":"1.0.0","private":true,"scripts":{
                 "versions":"node -e \"console.log('NODE='+process.version);console.log('NPM='+process.env.npm_node_execpath);console.log('PWD='+process.cwd())\"",
-                "wait":"node -e \"console.log('RUN'+'NING');setInterval(()=>{},1000)\""
+                "wait":"node listen.cjs"
             }});
             fs::write(tmp.path().join("package.json"), manifest.to_string()).unwrap();
             q.manifest = Some(package(tmp.path()).unwrap().0);
@@ -601,10 +627,32 @@ mod tests {
             assert!(out.contains(&format!("PWD={}", q.path)));
             eprintln!("{version} shell, nvm current and npm match");
             if v[0] == 22 {
+                // A replacement dev server has to acquire the very same port.
+                fs::write(
+                    tmp.path().join("listen.cjs"),
+                    r#"
+                    const fs = require('fs'), server = require('net').createServer()
+                    const port = fs.existsSync('port') ? Number(fs.readFileSync('port','utf8')) : 0
+                    server.listen(port, '127.0.0.1', () => {
+                        fs.writeFileSync('port', String(server.address().port))
+                        console.log('RUNNING')
+                    })
+                "#,
+                )
+                .unwrap();
                 q.script = Some("wait".into());
                 let id = start(&q);
                 let before = collect(&sessions, id, "RUNNING\r\n");
                 assert!(before.contains("RUNNING\r\n"));
+                let port = fs::read_to_string(tmp.path().join("port")).unwrap();
+                sessions.close(id).unwrap();
+                assert!(sessions.read(id).is_err());
+                let next = start(&q);
+                assert_ne!(next, id);
+                let id = next;
+                assert!(collect(&sessions, id, "RUNNING\r\n").contains("RUNNING\r\n"));
+                assert_eq!(fs::read_to_string(tmp.path().join("port")).unwrap(), port);
+                eprintln!("npm restart re-acquired the same local port");
                 sessions.write(id, "\x03").unwrap();
                 let t = Instant::now();
                 while sessions.read(id).unwrap().exit.is_none() {

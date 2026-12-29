@@ -3,7 +3,7 @@
   gap: 5px;
   border: 1px solid var(--line);
   font-size: 12px;
-  color: #34537a;
+  color: var(--text-label, #34537a);
   max-width: 180px;
 }
 .model-button span {
@@ -63,7 +63,7 @@
 .ai-destination {
   display: block;
   overflow-wrap: anywhere;
-  color: #254a85;
+  color: var(--text-link, #254a85);
   padding: 8px 10px;
   background: var(--pale);
   border-radius: 6px;

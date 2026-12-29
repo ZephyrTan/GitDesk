@@ -1,4 +1,4 @@
-import { BranchSelect } from './BranchPicker'
+import { BranchCopy, BranchSelect } from './BranchPicker'
 import { useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { notify } from './toast'
@@ -43,10 +43,18 @@ export function MergeRequest({
         <small>{sample ? '示例项目' : 'gitlab.com'}</small>
       </div>
       <div className="mr-row">
-        <label className="git-field">
-          源分支
+        <div className="git-field">
+          <div className="branch-field-title">
+            <label htmlFor="mr-source">源分支</label>
+            <BranchCopy name={info.branch} label="复制源分支名" />
+          </div>
           <span className="branch-combo">
-            <select aria-label="MR 远端和源分支" value={remote} onChange={(e) => setRemote(e.target.value)}>
+            <select
+              id="mr-source"
+              aria-label="MR 远端和源分支"
+              value={remote}
+              onChange={(e) => setRemote(e.target.value)}
+            >
               {info.remotes.map((n) => (
                 <option key={n} value={n}>
                   {n} / {info.branch}
@@ -55,9 +63,12 @@ export function MergeRequest({
             </select>
             <ChevronDown size={16} />
           </span>
-        </label>
+        </div>
         <div className="git-field">
-          目标分支
+          <div className="branch-field-title">
+            目标分支
+            <BranchCopy name={value.target.trim()} label="复制目标分支名" />
+          </div>
           <BranchSelect
             key={remote}
             label="MR 目标分支"

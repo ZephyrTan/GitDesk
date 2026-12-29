@@ -8,42 +8,49 @@ type Frame = { data: string; exit: string | null }
 type Props = {
   id: number
   active: boolean
+  isClosing: () => boolean
   onExit: (exit: string) => void
   onError: (reason: string) => void
 }
 
-export default function TerminalView({ id, active, onExit, onError }: Props) {
+export default function TerminalView({ id, active, isClosing, onExit, onError }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<Terminal>(null)
+  const closing = useEffectEvent(isClosing)
   const report = useEffectEvent(onError)
   const finish = useEffectEvent(onExit)
   useEffect(() => {
     const box = host.current!
     const style = getComputedStyle(box)
     const token = (name: string) => style.getPropertyValue(name).trim()
+    const palette = () => ({
+      background: style.backgroundColor,
+      foreground: style.color,
+      cursor: token('--blue'),
+      cursorAccent: style.backgroundColor,
+      brightBlack: token('--muted'),
+      blue: token('--blue'),
+      selectionBackground: token('--terminal-selection') || '#c9dfff',
+      selectionForeground: style.color,
+      scrollbarSliderBackground: token('--scroll-thumb'),
+      scrollbarSliderHoverBackground: token('--scroll-hover'),
+      scrollbarSliderActiveBackground: token('--scroll-active'),
+    })
     const term = new Terminal({
       fontFamily: 'Menlo, monospace',
       fontSize: 13,
       lineHeight: 1.13,
       scrollback: 2500,
       minimumContrastRatio: 4.5,
-      theme: {
-        background: style.backgroundColor,
-        foreground: style.color,
-        cursor: token('--blue'),
-        cursorAccent: style.backgroundColor,
-        brightBlack: token('--muted'),
-        blue: token('--blue'),
-        selectionBackground: '#c9dfff',
-        selectionForeground: style.color,
-        scrollbarSliderBackground: token('--scroll-thumb'),
-        scrollbarSliderHoverBackground: token('--scroll-hover'),
-        scrollbarSliderActiveBackground: token('--scroll-active'),
-      },
+      theme: palette(),
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(box)
+    const theme = new MutationObserver(() => {
+      term.options.theme = palette()
+    })
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     view.current = term
     let closed = false
     let stopped = false
@@ -96,7 +103,7 @@ export default function TerminalView({ id, active, onExit, onError }: Props) {
           }
         }
       } catch (e) {
-        if (!closed) {
+        if (!closed && !closing()) {
           report(String(e))
           try {
             await invoke('terminal_close', { id })
@@ -111,6 +118,7 @@ export default function TerminalView({ id, active, onExit, onError }: Props) {
     return () => {
       closed = true
       observer.disconnect()
+      theme.disconnect()
       input.dispose()
       resize.dispose()
       term.dispose()

@@ -148,7 +148,7 @@ pub(super) fn validate(p: &Preview, files: &[Resolution]) -> Result<()> {
     Ok(())
 }
 // Build the intended final tree before touching the real index or working directory.
-fn resolved_tree(r: &Repository, p: &Preview, files: &[Resolution]) -> Result<String> {
+pub(super) fn resolved_tree(r: &Repository, p: &Preview, files: &[Resolution]) -> Result<String> {
     let tmp = tempfile::tempdir_in(&r.git_dir).map_err(|_| "无法创建合并临时目录。")?;
     let idx = tmp.path().join("resolved");
     r.index(&idx, &["read-tree", &p.tree], None)?;
@@ -180,10 +180,27 @@ pub(super) fn apply(
     source: &str,
     files: &[Resolution],
 ) -> std::result::Result<String, super::Failure> {
+    apply_checked(r, p, source, files, false)
+}
+pub(super) fn apply_checked(
+    r: &Repository,
+    p: &Preview,
+    source: &str,
+    files: &[Resolution],
+    detached: bool,
+) -> std::result::Result<String, super::Failure> {
+    let valid_head = || -> Result<bool> {
+        Ok(r.head()? == p.head
+            && if detached {
+                r.call(&["symbolic-ref", "-q", "HEAD"], None, None)?.code == 1
+            } else {
+                r.branch()? == p.branch && super::resolve(r, source)? == p.other
+            })
+    };
     let tree = resolved_tree(r, p, files)?;
     r.require_idle()?;
     r.clean()?;
-    if r.head()? != p.head || r.branch()? != p.branch || super::resolve(r, source)? != p.other {
+    if !valid_head()? {
         return Err(STALE.into());
     }
     let merge = r.call(
@@ -209,9 +226,7 @@ pub(super) fn apply(
         return Err(format!("实际合并没有产生预期冲突。{IN_PROGRESS}").into());
     }
     let valid = || -> Result<bool> {
-        Ok(r.head()? == p.head
-            && r.branch()? == p.branch
-            && r.run(&["rev-parse", "--verify", "MERGE_HEAD"])? == p.other)
+        Ok(valid_head()? && r.run(&["rev-parse", "--verify", "MERGE_HEAD"])? == p.other)
     };
     // Guard against rerere, alternate merge strategies and changes after the preview.
     if !valid()?
@@ -276,7 +291,11 @@ pub(super) fn apply(
         })?;
     let actual = r.head()?;
     if !verify_oid(&actual)
-        || r.branch()? != p.branch
+        || (if detached {
+            r.call(&["symbolic-ref", "-q", "HEAD"], None, None)?.code != 1
+        } else {
+            r.branch()? != p.branch
+        })
         || r.run(&["rev-parse", "HEAD^{tree}"])? != tree
         || r.run(&["log", "-1", "--format=%P", "HEAD"])? != format!("{} {}", p.head, p.other)
     {

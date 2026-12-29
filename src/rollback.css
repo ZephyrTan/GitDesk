@@ -1,0 +1,85 @@
+.rollback {
+  max-height: min(74vh, calc(100dvh - 154px));
+  padding: 14px 20px;
+}
+.rollback-target {
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.rollback-target span {
+  color: var(--muted);
+}
+.rollback-modes {
+  display: flex;
+  background: var(--pale);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 3px;
+  margin: 12px 0 8px;
+}
+.rollback-modes button {
+  flex: 1;
+  height: 30px;
+  font-size: 12px;
+}
+.rollback-modes button[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--selected);
+  font-weight: 650;
+}
+.rollback-files {
+  max-height: min(28vh, 265px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.rollback-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.rollback-files label:hover {
+  background: var(--pale);
+}
+.rollback-files label + label {
+  border-top: 1px solid var(--line);
+}
+.rollback-files label.unavailable {
+  cursor: default;
+  color: var(--muted);
+}
+.rollback-files input {
+  flex: none;
+  accent-color: var(--blue);
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+.rollback-files bdi {
+  white-space: pre-wrap;
+  flex: 1;
+  min-width: 0;
+}
+.rollback-files small {
+  font-size: 12px;
+  max-width: 46%;
+}
+.rollback-files .remove-label {
+  color: var(--negative, #ae293b);
+}
+.rollback .warning,
+.rollback .git-guard {
+  margin: 10px 0 0;
+  border-radius: 8px;
+  font-size: 12px;
+}
+button.primary.rollback-confirm {
+  background: #bc3046;
+  color: white;
+  margin-left: 10px;
+}
+button.primary.rollback-confirm:hover:not(:disabled) {
+  background: #a32335;
+}

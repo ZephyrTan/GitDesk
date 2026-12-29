@@ -1,4 +1,5 @@
 export type FileChange = {
+  index?: string
   head?: string
   old?: string
   path: string
@@ -16,6 +17,7 @@ export type FileChange = {
   digest: string
 }
 export type Review = {
+  important?: boolean
   sync?: { remote: string; counts: [number, number] | null } | null
   headCommit?: string
   originCommit?: string
@@ -61,6 +63,10 @@ export type Memory = {
   editor?: Editor
   sources: Source[]
   pinned?: string[]
+  branchFavorites?: Record<string, string[]>
+  // Configured folder -> Git root. They may differ for aliases and subdirectories.
+  parked?: Record<string, string>
+  parkedOpen?: boolean
   marks: Record<string, string>
   notes: Note[]
   commitAi?: CommitAi
@@ -104,8 +110,10 @@ export function assess(all: Item[], reviews: Review[], notes: Note[]) {
   const other = all.filter((x) => x.file.unstaged || x.file.kind === 'U')
   const errors = reviews.filter((x) => x.error)
   const pending = all.filter((x) => !x.complete)
-  const sensitive = reviews.filter((r) =>
-    ['master', 'pre', 'test', 'develop-all', 'main', '(detached)'].includes(r.branch),
+  const sensitive = reviews.filter(
+    (r) =>
+      r.branch === '(detached)' ||
+      (r.important ?? ['master', 'pre', 'test', 'develop-all', 'main'].includes(r.branch)),
   )
   return {
     staged,
@@ -129,7 +137,7 @@ export function matches(x: Item, filter: string, q: string) {
       (filter === 'pending' && !x.complete) ||
       (filter === 'changed' && x.changed) ||
       (filter === 'new' && x.file.kind === 'U')) &&
-    (x.file.path + ' ' + name(x.repo.root)).toLowerCase().includes(q.trim().toLowerCase())
+    (!q || (x.file.path + ' ' + name(x.repo.root)).toLowerCase().includes(q.trim().toLowerCase()))
   )
 }
 export const exportNotes = (notes: Note[]) =>

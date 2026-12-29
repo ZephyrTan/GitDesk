@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useLayoutEffect, useRef } from 'react'
-import { clamp, conflictWidths, defaultSide, mergeMin, resultMin } from './paneSizes'
+import { clamp, conflictWidths, defaultSide, mergeMin, parkedBounds, resultMin } from './paneSizes'
 import './sidebar.css'
 
 const labels = {
@@ -8,6 +8,7 @@ const labels = {
   operations: '操作栏宽度',
   scripts: '脚本列表宽度',
   dock: '项目工具高度',
+  parked: '暂放区高度',
   diff: '左侧差异宽度',
   ours: '当前分支宽度',
   theirs: '来源分支宽度',
@@ -43,14 +44,16 @@ export function savePaneSizes() {
 
 export function ResizeHandle({ pane }: { pane: Pane }) {
   const handle = useRef<HTMLDivElement>(null)
-  const vertical = pane !== 'dock' && !pane.endsWith('Height')
+  const topEdge = pane === 'dock' || pane === 'parked'
+  const vertical = !topEdge && !pane.endsWith('Height')
   const dialog = pane.endsWith('Width') || pane.endsWith('Height')
-  const reverse = pane === 'dock' || pane === 'theirs'
+  const reverse = topEdge || pane === 'theirs'
   const axis = vertical ? 'width' : 'height'
   useLayoutEffect(() => {
     const bar = handle.current!
     const box = bar.parentElement!
     const shell = pane === 'files' ? box.closest<HTMLElement>('.shell') : null
+    const stack = pane === 'parked' ? box.parentElement : null
     const opposite = pane === 'ours' ? 'theirs' : pane === 'theirs' ? 'ours' : undefined
     const split = !!opposite || pane === 'diff'
     const sidebar = pane === 'files' || pane === 'operations'
@@ -70,6 +73,13 @@ export function ResizeHandle({ pane }: { pane: Pane }) {
       const w = box.clientWidth
       if (split && !w) return
       switch (pane) {
+        case 'parked': {
+          if (!stack) return
+          const bounds = parkedBounds(stack.clientHeight)
+          min = bounds.min
+          max = bounds.max
+          break
+        }
         case 'files':
           min = 278
           max = Math.min(620, Math.floor(innerWidth * 0.45), innerWidth - 660)
@@ -126,8 +136,10 @@ export function ResizeHandle({ pane }: { pane: Pane }) {
         box.classList.toggle('manual-width', manual[pane] !== undefined)
       }
       if (!split) {
-        const value = manual[pane]
-        box.style[axis] = value === undefined ? '' : clamp(value, min, max) + 'px'
+        const value = manual[pane] ?? (stack ? stack.clientHeight / 2 : undefined)
+        const pixels = value === undefined ? undefined : clamp(value, min, max)
+        box.style[axis] = pixels === undefined ? '' : pixels + 'px'
+        if (stack) box.classList.toggle('compact', pixels !== undefined && pixels < 120)
       }
       bar.setAttribute('aria-valuemin', String(min))
       bar.setAttribute('aria-valuemax', String(max))
@@ -185,8 +197,8 @@ export function ResizeHandle({ pane }: { pane: Pane }) {
       e.stopPropagation()
     }
     layout()
-    const observer = new ResizeObserver(split ? layout : sync)
-    observer.observe(box)
+    const observer = new ResizeObserver(split || stack ? layout : sync)
+    observer.observe(stack ?? box)
     // Moving one divider changes the other divider's available range.
     if (opposite) box.querySelectorAll('.rc-side').forEach((side) => observer.observe(side))
     window.addEventListener('resize', layout)
@@ -205,6 +217,7 @@ export function ResizeHandle({ pane }: { pane: Pane }) {
       bar.removeEventListener('dblclick', reset)
       bar.removeEventListener('keydown', key)
       if (!split) box.style[axis] = ''
+      if (stack) box.classList.remove('compact')
     }
   }, [pane, vertical, reverse, axis, dialog])
   return (

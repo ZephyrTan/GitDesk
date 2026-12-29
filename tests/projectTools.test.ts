@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  restartPlan,
+  runnableScript,
   runtime,
   scriptSteps,
   findScripts,
@@ -32,6 +34,34 @@ test('script previews show exact pre and post hooks and keep names with colons',
   )
   assert.deepEqual(scriptSteps(tools.scripts, 'dev:mini'), [{ name: 'dev:mini', command: 'build' }])
   assert.deepEqual(scriptSteps(tools.scripts, 'constructor'), [])
+})
+
+test('direct launch and restart reject option-like and control character script names', () => {
+  assert.equal(runnableScript('dev:mini'), true)
+  for (const key of ['', '-bad', 'dev\n', 'a\x7f', 'a\x85']) assert.equal(runnableScript(key), false)
+})
+
+const tab = { id: 1, root: '/demo', source: '/demo', node: 'v22.23.4', script: 'dev', manifest: 'sample' }
+test('running and exited tabs use the current project runtime on restart', () => {
+  for (const exit of [undefined, '已退出 · 1']) {
+    assert.deepEqual(restartPlan({ ...tab, exit }, tools, 'v20.20.2'), {
+      review: false,
+      node: 'v20.20.2',
+      script: 'dev',
+      manifest: 'sample',
+    })
+  }
+  assert.throws(() => restartPlan(tab, tools, 'v16.0.0'), /Node/)
+})
+
+test('check manifest, script and hooks before stopping a process', () => {
+  const updated = { ...tools, manifest: 'changed', scripts: { ...tools.scripts, predev: 'new' } }
+  assert.deepEqual(restartPlan(tab, updated), { review: true })
+  assert.equal(restartPlan({ ...tab, manifest: updated.manifest }, updated).review, false)
+  assert.deepEqual(restartPlan({ ...tab, manifest: undefined }, tools), { review: true })
+  for (const script of [undefined, '-bad', 'missing', 'constructor']) {
+    assert.throws(() => restartPlan({ ...tab, script }, tools))
+  }
 })
 
 test('script search includes far results, handles case and returns no phantom entries', () => {

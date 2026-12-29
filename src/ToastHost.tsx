@@ -9,17 +9,40 @@ import './toast.css'
 const layer = document.createElement('div')
 layer.className = 'toast-stack'
 const dialogs = new Set<HTMLDialogElement>()
-export function present(dialog: HTMLDialogElement) {
+export function activeDialog(node: HTMLElement) {
+  const owner = node.closest<HTMLDialogElement>('dialog[open]')
+  return owner && owner === layer.parentElement ? owner : null
+}
+export function present(dialog: HTMLDialogElement, fallback?: () => HTMLElement | null) {
+  const trigger = document.activeElement
   dialog.showModal()
   dialogs.add(dialog)
   dialog.append(layer)
+  // The browser can make repeated native cancel events non-cancelable.
+  // Let controls (e.g. a search field) consume Esc first. Send one request
+  // to the top dialog while the key's default close can still be prevented.
+  function escape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+    if (activeDialog(dialog) !== dialog) return
+    e.preventDefault()
+    if (!e.repeat) dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+  }
+  window.addEventListener('keydown', escape)
   return () => {
+    window.removeEventListener('keydown', escape)
     dialogs.delete(dialog)
     if (layer.parentElement === dialog) {
       const parent = Array.from(dialogs).at(-1) ?? document.body
       parent.append(layer)
     }
     dialog.close()
+    // Passive effect cleanup may run after React has removed the dialog.
+    // At that point native close() can no longer restore the previous focus.
+    if (document.activeElement === document.body) {
+      if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
+        trigger.focus({ preventScroll: true })
+      if (document.activeElement === document.body) fallback?.()?.focus({ preventScroll: true })
+    }
   }
 }
 

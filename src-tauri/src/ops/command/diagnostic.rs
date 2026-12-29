@@ -118,6 +118,29 @@ pub(super) fn describe(
     stderr: &[u8],
     node: Option<&std::path::Path>,
 ) -> String {
+    if command == Some("clone") {
+        let error = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+        let detail = if error.contains("host key verification failed") {
+            "SSH 主机身份未通过验证，请先核实主机指纹。"
+        } else if error.contains("not found")
+            || error.contains("403")
+            || error.contains("does not exist")
+        {
+            "请检查仓库地址和读取权限。"
+        } else if error.contains("no space left") {
+            "目标磁盘空间不足。"
+        } else if error.contains("certificate") {
+            "HTTPS 证书验证失败，请核对服务器地址与证书。"
+        } else if error.contains("could not read from remote") {
+            "无法读取远端，请检查 SSH 密钥及仓库访问权限。"
+        } else {
+            match reason(&error) {
+                s if s.starts_with("Git 认证") || s.starts_with("远端连接") => s,
+                _ => "请检查仓库地址、访问权限及网络连接。",
+            }
+        };
+        return format!("Git 克隆失败（退出码 {code}）。{detail}");
+    }
     let step = match command {
         Some("commit") => "提交",
         Some("push") => "推送",

@@ -12,7 +12,7 @@
   min-height: var(--tree-row);
   border-radius: 6px;
   font-size: 12px;
-  color: #334760;
+  color: var(--text-label, #334760);
   text-align: left;
 }
 .tree-folder svg {
@@ -61,4 +61,13 @@ nav .file.tree-leaf {
 }
 .tree-leaf .fileText small:empty {
   display: none;
+}
+.file-window {
+  overflow-anchor: none;
+}
+.file-window > :is(.tree-folder, .tree-leaf) {
+  height: 30px;
+}
+.git-files .file-window > :is(.tree-folder, .git-file) {
+  height: 36px;
 }

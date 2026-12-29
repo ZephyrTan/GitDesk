@@ -15,19 +15,19 @@
   white-space: nowrap;
 }
 .project-status .dirty {
-  color: #385577;
+  color: var(--text-label, #385577);
 }
 .project-status .ahead,
 .git-file .pick-blocks.partial {
-  color: #174eb6;
+  color: var(--text-link, #174eb6);
   font-weight: 600;
 }
 .project-status .behind {
-  color: #975104;
+  color: var(--caution, #975104);
   font-weight: 600;
 }
 .project-status .aligned {
-  color: #187253;
+  color: var(--positive, #187253);
 }
 .git-heading .review-trigger,
 .git-file .pick-blocks {
@@ -36,20 +36,20 @@
   border-radius: 6px;
 }
 .git-heading .review-trigger {
-  background: #e9f0ff;
-  color: #184bb0;
+  background: var(--surface-info, #e9f0ff);
+  color: var(--text-link, #184bb0);
   font-weight: 600;
   padding: 6px 10px;
 }
 .git-file .pick-blocks {
-  color: #355786;
+  color: var(--text-link, #355786);
   min-width: 78px;
   justify-content: center;
 }
 .git-file .pick-blocks.partial,
 .git-heading .review-trigger:hover:not(:disabled),
 .git-file .pick-blocks:hover:not(:disabled) {
-  background: #dfebff;
+  background: var(--surface-active, #dfebff);
 }
 .block-picker header strong {
   overflow: hidden;
@@ -77,7 +77,7 @@
 .block-summary b,
 .block-summary button,
 .review-report summary {
-  color: #174dae;
+  color: var(--text-link, #174dae);
 }
 .patch-block {
   border: 1px solid var(--line);
@@ -86,7 +86,7 @@
   margin: 4px 0 12px;
 }
 .patch-block.included {
-  border-color: #8eb3fa;
+  border-color: var(--stroke-focus, #8eb3fa);
 }
 .patch-block label {
   padding: 7px 12px;
@@ -95,8 +95,8 @@
   cursor: pointer;
 }
 .patch-block.included label {
-  color: #1448b4;
-  background: #edf4ff;
+  color: var(--text-link, #1448b4);
+  background: var(--surface-info, #edf4ff);
 }
 .patch-block input {
   margin: 0;
@@ -128,12 +128,12 @@
   tab-size: 4;
 }
 .snippet.plus {
-  background: #e4f8ee;
-  color: #12513c;
+  background: var(--surface-positive, #e4f8ee);
+  color: var(--positive, #12513c);
 }
 .snippet.minus {
-  background: #ffedf0;
-  color: #852135;
+  background: var(--surface-negative, #ffedf0);
+  color: var(--negative, #852135);
 }
 .report-heading {
   justify-content: space-between;
@@ -163,16 +163,16 @@
   font-size: 11px;
   white-space: nowrap;
   padding: 2px 7px;
-  background: #e7efff;
-  color: #174daf;
+  background: var(--surface-info, #e7efff);
+  color: var(--text-link, #174daf);
 }
 .finding .high {
-  background: #fce6eb;
-  color: #a72036;
+  background: var(--surface-negative, #fce6eb);
+  color: var(--negative, #a72036);
 }
 .finding .medium {
-  background: #fff0d4;
-  color: #874400;
+  background: var(--surface-caution, #fff0d4);
+  color: var(--caution, #874400);
 }
 .finding small {
   margin-left: auto;
@@ -190,32 +190,4 @@
 }
 .block-picker .patch-block {
   padding: 0;
-}
-.commit-body .git-file button.pick-blocks:not(.partial) {
-  color: #465c79;
-}
-.commit-body .git-file button.pick-blocks,
-.git-file .whole-file {
-  width: 84px;
-  flex: none;
-  text-align: center;
-  font-size: 12px;
-}
-.git-file .whole-file {
-  color: var(--muted);
-}
-.commit-body .git-file button:last-child {
-  min-width: 75px;
-  justify-content: flex-end;
-}
-.commit-body .git-file > small {
-  white-space: nowrap;
-}
-.commit-body .git-file {
-  gap: 6px;
-}
-@media (max-width: 1020px) {
-  .commit-body .git-file {
-    gap: 3px;
-  }
 }

@@ -1,0 +1,1198 @@
+.git-panel:has(.snapshot-comparison) .log-hint,
+.git-panel:not(:has(.snapshot-comparison)) .comparison-hint {
+  display: none;
+}
+.history-view[hidden] {
+  display: none;
+}
+.log-container {
+  container: log / inline-size;
+}
+.revision-list {
+  container: commits / inline-size;
+}
+.history-dates,
+.period-actions,
+.period-options,
+.period-inputs,
+.period-toggle,
+.period-actions button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.history-dates {
+  position: relative;
+  flex: none;
+  gap: 1px;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.period-toggle,
+.clear-period {
+  padding: 0 9px;
+  height: 33px;
+  justify-content: center;
+  color: var(--text-label);
+  font-size: 12px;
+}
+.period-toggle span {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.period-toggle .short-period {
+  display: none;
+}
+.history-dates:has([data-active='true']) {
+  background: var(--surface-info);
+  border-color: var(--blue);
+}
+.period-toggle[data-active='true'],
+.clear-period {
+  color: var(--text-link);
+}
+.clear-period {
+  padding: 0 6px;
+}
+.period-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 7px);
+  z-index: 12;
+  background: var(--workspace-bg);
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px var(--shade);
+  padding: 15px;
+  width: 340px;
+  font-size: 13px;
+  color: var(--text-strong);
+}
+.period-menu p {
+  margin: 5px 0 10px;
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--muted);
+}
+.period-menu p[role='alert'] {
+  color: var(--negative);
+}
+.period-options button {
+  padding: 5px 7px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  flex: 1;
+}
+.period-options button[aria-pressed='true'] {
+  color: var(--text-link);
+  background: var(--selected);
+  border-color: transparent;
+}
+.period-inputs {
+  gap: 10px;
+  margin: 14px 0;
+}
+.period-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+  color: var(--text-label);
+  font-size: 12px;
+}
+.period-inputs input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  color: var(--text-strong);
+  background: var(--surface-inset);
+  border: 1px solid var(--stroke);
+  border-radius: 7px;
+  font:
+    13px -apple-system,
+    sans-serif;
+}
+.period-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.period-actions button {
+  padding: 6px 11px;
+  font-size: 13px;
+}
+.period-actions button:first-child {
+  color: var(--text-link);
+  padding-left: 3px;
+}
+.snapshot-comparison {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.compare-top,
+.compare-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 12px 16px;
+}
+.compare-top .icon {
+  flex: none;
+}
+.compare-top .previous-log,
+.compare-banner button {
+  color: var(--text-link);
+  font-size: 13px;
+  gap: 6px;
+  padding: 6px;
+}
+.compare-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.compare-label b {
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1;
+}
+.compare-label code {
+  color: var(--text-link);
+  font-size: 12px;
+}
+.compare-banner {
+  background: var(--surface-info);
+  color: var(--text-label);
+  font-size: 12px;
+  padding-block: 5px;
+}
+.compare-banner button {
+  margin-left: auto;
+}
+.hash-actions button[aria-pressed='true'] {
+  background: var(--selected);
+}
+.hash-actions {
+  flex-wrap: wrap;
+}
+.snapshot-comparison .revision-list > .search {
+  margin: 12px 14px;
+  flex: none;
+  height: 32px;
+  font-size: 13px;
+}
+.snapshot-comparison .log-file {
+  height: 36px;
+}
+.snapshot-comparison .log-caption {
+  border-top: 1px solid var(--line);
+}
+.snapshot-comparison .candidate-head {
+  border-bottom: 1px solid var(--line);
+}
+.snapshot-comparison .mini-review {
+  min-height: 145px;
+}
+.snapshot-comparison .mini-head button[aria-pressed='true'] {
+  background: var(--selected);
+}
+.log-container:not([hidden]),
+.history-view,
+.revision-list,
+.inspector,
+.revision-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.history-filter,
+.log-scope,
+.log-caption,
+.hash-actions,
+.author-and-date,
+.parent-list,
+.file-mode {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.history-filter {
+  padding: 14px 16px;
+  gap: 14px;
+}
+.history-filter h3 {
+  font-size: 16px;
+  white-space: nowrap;
+}
+.history-filter .git-field {
+  min-width: 110px;
+  flex: 1;
+}
+.history-modes {
+  flex: none;
+}
+.history-modes button {
+  gap: 4px;
+}
+.history-filter .search {
+  height: 35px;
+  min-width: 100px;
+  flex: 1;
+  font-size: 13px;
+}
+.history-filter .search button {
+  padding: 2px;
+}
+.log-scope {
+  padding: 0 16px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  justify-content: space-between;
+}
+.log-scope .segments {
+  flex-shrink: 0;
+}
+.log-scope > .log-file-chip {
+  font-size: 12px;
+  background: var(--surface-info);
+  padding: 5px 8px;
+  gap: 5px;
+  color: var(--text-link);
+  min-width: 0;
+}
+.log-file-chip svg {
+  flex: none;
+}
+.log-file-chip span,
+.log-scope > span,
+.revision-text strong,
+.revision-text small > span,
+.log-file span,
+.author-and-date > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.journal {
+  display: grid;
+  grid-template-columns: minmax(222px, 39%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.revision-list {
+  border-right: 1px solid var(--line);
+}
+.log-caption {
+  justify-content: space-between;
+  background: var(--pale);
+  height: 34px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--text-label);
+  font-weight: 550;
+}
+.log-caption small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.revision-scroll,
+.revision-file-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.revision-scroll {
+  flex: 1;
+}
+.revision-row,
+.log-file {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+  width: 100%;
+  border-radius: 0;
+}
+.revision-row {
+  height: 64px;
+  padding: 0 12px;
+  box-shadow: inset 0 -1px var(--line);
+}
+.revision-row svg {
+  flex: none;
+  align-self: center;
+}
+.revision-row .graph {
+  stroke-width: 1.7;
+}
+.revision-row:focus-visible,
+.log-file:focus-visible {
+  outline-offset: -2px;
+}
+.revision-row:hover,
+.log-file:hover {
+  background: var(--surface-inset);
+}
+.revision-row[aria-pressed='true'],
+.log-file[aria-pressed='true'] {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.revision-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.revision-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.revision-tip {
+  flex: none;
+  max-width: 33%;
+  margin-left: auto;
+  border-radius: 4px;
+  background: var(--surface-positive);
+  padding: 1px 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--positive);
+}
+@container commits (max-width:310px) {
+  .revision-tip {
+    display: none;
+  }
+}
+.revision-text strong {
+  color: var(--text-strong);
+  font-weight: 540;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.revision-text strong b {
+  display: inline-block;
+  padding: 1px 4px;
+  background: var(--blue);
+  color: var(--workspace-bg);
+  margin-right: 5px;
+  border-radius: 4px;
+  vertical-align: 1px;
+  font:
+    600 11px Menlo,
+    monospace;
+}
+.revision-text strong svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--syntax-keyword);
+}
+.revision-text small {
+  display: flex;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 11.5px;
+  gap: 9px;
+}
+.revision-text code {
+  color: var(--text-link);
+  font-size: 11.5px;
+}
+.revision-text time {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.revision-text small > *:not(span) {
+  flex: none;
+}
+.revision-scroll .more,
+.revision-file-scroll .more,
+.log-cap {
+  padding: 10px;
+  width: 100%;
+  margin: 0;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-link);
+}
+.log-cap {
+  display: block;
+  color: var(--muted);
+  text-align: center;
+}
+.log-blank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  color: var(--muted);
+}
+.inspector {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.revision-meta {
+  flex: none;
+  padding: 10px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.hash-actions {
+  gap: 3px;
+  margin: 0 -6px;
+}
+.hash-actions button,
+.log-caption button,
+.parent-list button {
+  font-size: 12px;
+  gap: 5px;
+  padding: 5px 6px;
+  color: var(--text-link);
+  white-space: nowrap;
+}
+.hash-actions button:hover:not(:disabled),
+.parent-list button:hover:not(:disabled) {
+  background: var(--surface-info);
+}
+.hash-actions button:disabled,
+.parent-list button:disabled {
+  color: var(--muted);
+  opacity: 0.82;
+}
+.hash-copy code {
+  font-size: 12px;
+}
+.revision-meta h3 {
+  margin: 1px 0;
+  font-weight: 640;
+  font-size: 16px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.author-and-date,
+.parent-list,
+.revision-meta details,
+.file-mode {
+  color: var(--muted);
+  font-size: 12px;
+}
+.author-and-date time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.author-and-date > span {
+  min-width: 0;
+  font-weight: 520;
+  color: var(--text-label);
+}
+.author-and-date > button {
+  min-width: 52px;
+  max-width: 45%;
+  background: var(--surface-positive);
+  color: var(--positive);
+  padding: 2px 6px;
+  border-radius: 5px;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12px;
+}
+.inspector-tabs {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 5px;
+  padding: 0 10px;
+  box-shadow: inset 0 -1px var(--line);
+  flex-wrap: wrap;
+}
+.inspector-tabs button {
+  padding: 7px 8px 9px;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+  position: relative;
+}
+.inspector-tabs button[aria-pressed='true'] {
+  font-weight: 600;
+  color: var(--text-link);
+}
+.inspector-tabs button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 6px;
+  right: 6px;
+  background: var(--blue);
+  height: 2px;
+  border-radius: 4px;
+}
+.inspector-tabs + .revision-files {
+  border-top: 0;
+}
+.drill-back {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 6px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  background: var(--surface-info);
+}
+.drill-back button,
+.relation-pages button {
+  gap: 5px;
+  padding: 4px 7px;
+  font-size: 12px;
+  color: var(--text-link);
+}
+.commit-metadata,
+.commit-refs,
+.merge-details,
+.inspector .context-wait {
+  flex: none;
+  padding: 14px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.inspector .context-wait {
+  color: var(--muted);
+  font-size: 12px;
+  padding-block: 8px;
+}
+.commit-metadata dl {
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.commit-metadata dl > div {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.commit-metadata dl > div:first-child {
+  padding-top: 0;
+}
+.commit-metadata dt,
+.commit-metadata small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.commit-metadata dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-label);
+}
+.commit-metadata dd code {
+  display: block;
+  font-size: 12px;
+}
+.who-when dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.who-when b {
+  font-weight: 610;
+  color: var(--text-strong);
+}
+.commit-body-text {
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow: auto;
+}
+.reference-totals,
+.reference-totals span,
+.commit-tags,
+.commit-tags span,
+.current-tips,
+.introduced-title,
+.parent-title,
+.relation-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.reference-totals {
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--text-label);
+}
+.reference-totals b,
+.introduced-title b {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-link);
+}
+.commit-refs p,
+.merge-details p,
+.no-tip {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 5px 0 10px;
+  line-height: 1.55;
+}
+.commit-tags {
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+.commit-tags span {
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--surface-info);
+  color: var(--accent-text);
+  min-width: 0;
+}
+.commit-refs .search {
+  height: 32px;
+  margin-bottom: 6px;
+}
+.ref-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.ref-results button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 5px;
+  color: var(--text-label);
+}
+.ref-row button:first-child {
+  flex: 1;
+}
+.ref-row button:last-child {
+  font-size: 12px;
+  flex: none;
+  gap: 2px;
+  color: var(--text-link);
+}
+.ref-row button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--accent-text);
+}
+.integration-point {
+  padding: 10px 12px;
+  margin: 10px 0;
+  background: var(--surface-info);
+  border-radius: 8px;
+  scroll-margin-block: 10px;
+}
+.integration-point p {
+  color: var(--text-label);
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.trace-heading,
+.trace-merge {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-label);
+}
+.trace-heading span,
+.trace-merge span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.trace-heading b {
+  font-family: Menlo, monospace;
+}
+.trace-heading button {
+  padding: 4px;
+}
+.trace-merge {
+  width: 100%;
+  font-weight: 520;
+  text-align: left;
+  padding: 5px 0;
+  color: var(--text-link);
+}
+.trace-merge code {
+  font-size: 11.5px;
+}
+.integration-point .read-error {
+  padding: 5px 0;
+}
+.ref-results button span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font:
+    12px/1.5 Menlo,
+    monospace;
+}
+.ref-results button b {
+  display: inline-block;
+  padding: 1px 5px;
+  color: var(--positive);
+  background: var(--surface-positive);
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 520;
+}
+.ref-results button code {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ref-results button svg,
+.merge-hint svg,
+.current-tips svg {
+  flex: none;
+}
+.merge-hint {
+  display: flex;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-info);
+  color: var(--text-label);
+}
+.merge-hint > svg {
+  margin-top: 2px;
+  color: var(--text-link);
+}
+.merge-hint > div {
+  flex: 1;
+  min-width: 0;
+}
+.merge-hint > div > span {
+  font-size: 12px;
+  color: var(--accent-text);
+  font-weight: 550;
+}
+.merge-hint > div > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+.merge-hint strong {
+  font:
+    600 12.5px/1.4 Menlo,
+    monospace;
+  overflow-wrap: anywhere;
+  color: var(--text-strong);
+  max-width: 100%;
+}
+.merge-hint p {
+  margin: 4px 0 0;
+  color: var(--text-label);
+}
+.merge-source-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-label);
+  margin-top: 12px;
+  font-size: 12px;
+}
+.merge-source-picker select {
+  flex: 1;
+  min-width: 0;
+  border-radius: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  background: var(--workspace-bg);
+  color: var(--text-label);
+}
+.merge-parent {
+  padding: 10px 0 11px;
+  border-bottom: 1px solid var(--line);
+}
+.parent-title {
+  font-size: 12px;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: var(--text-label);
+}
+.parent-title > span {
+  font-weight: 610;
+}
+.parent-title button {
+  padding: 4px 6px;
+  font-size: 12px;
+  gap: 4px;
+  color: var(--text-link);
+}
+.parent-title button:last-child {
+  margin-left: auto;
+}
+.parent-title code {
+  font-size: 11.5px;
+}
+.current-tips {
+  color: var(--positive);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.current-tips span {
+  flex: 1;
+  min-width: 0;
+}
+.parent-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 12px;
+  color: var(--text-label);
+  font-size: 12.5px;
+}
+.parent-caption > span {
+  margin-right: auto;
+}
+.parent-caption small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.merge-contributions {
+  padding-top: 12px;
+}
+.introduced-title {
+  font-weight: 610;
+  color: var(--text-strong);
+}
+.introduced-title,
+.report-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.report-head {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 10px;
+  gap: 6px;
+}
+.copy-report {
+  font-size: 12px;
+  gap: 5px;
+  padding: 4px 6px;
+  margin-left: auto;
+  color: var(--text-link);
+  white-space: nowrap;
+  font-weight: 500;
+}
+.copy-report:hover {
+  background: var(--surface-info);
+}
+.introduced-title svg {
+  color: var(--blue);
+}
+.merge-details p code {
+  font-size: 11px;
+}
+.contribution {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: 5px 8px;
+  padding: 8px;
+  text-align: left;
+  color: var(--text-label);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.contribution > span,
+.contribution small span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contribution > svg {
+  grid-column: 2;
+  grid-row: 1/3;
+  color: var(--muted);
+}
+.contribution small {
+  display: flex;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.contribution small code {
+  color: var(--text-link);
+  font-size: 11px;
+}
+.contribution small time {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.relation-pages {
+  margin-top: 8px;
+  justify-content: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.log-blank {
+  font-size: 13px;
+  padding: 22px;
+  text-align: center;
+  line-height: 1.6;
+}
+.revision-files {
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+.revision-files .log-caption {
+  padding-right: 9px;
+}
+.revision-file-scroll {
+  max-height: clamp(72px, 15vh, 142px);
+}
+.log-file {
+  height: 32px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 14px;
+}
+.log-file span:not(.file-glyph) {
+  flex: 1;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.log-file span b {
+  font-weight: 550;
+  color: var(--text-strong);
+}
+.log-file code {
+  font-size: 12px;
+  font-weight: 650;
+}
+.log-file code.M {
+  color: var(--text-link);
+}
+.log-file code.A {
+  color: var(--positive);
+}
+.log-file code.D {
+  color: var(--negative);
+}
+.revision-preview {
+  border-top: 1px solid var(--line);
+  min-height: 170px;
+}
+.file-mode {
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 6px;
+}
+.read-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 15px;
+  color: var(--negative);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.read-error button {
+  flex: none;
+}
+@media (max-width: 1060px) {
+  .history-filter {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .history-filter h3 {
+    font-size: 15px;
+  }
+  .revision-row {
+    padding: 0 9px;
+    gap: 7px;
+  }
+  .revision-text small {
+    gap: 5px;
+  }
+  .revision-meta {
+    padding: 8px 12px;
+  }
+  .hash-actions button {
+    padding: 4px;
+  }
+  .inspector-tabs {
+    padding: 0 7px;
+    gap: 1px;
+  }
+  .inspector-tabs button {
+    font-size: 12px;
+    padding: 6px 6px 8px;
+  }
+  .merge-details,
+  .commit-refs,
+  .commit-metadata {
+    padding: 10px 12px;
+  }
+  .revision-text time,
+  .revision-text code {
+    font-size: 11px;
+  }
+}
+.log-caption .log-search {
+  flex: 1;
+  min-width: 48px;
+  font-weight: 400;
+  height: 26px;
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--workspace-bg);
+}
+.log-caption .log-search button {
+  padding: 2px;
+}
+.revision-file-scroll .git-empty {
+  min-height: 48px;
+}
+@container log (max-width:922px) {
+  .history-filter {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .period-toggle[data-active='true'] span {
+    max-width: 108px;
+    white-space: normal;
+    font-size: 11px;
+    line-height: 1.3;
+  }
+  .period-toggle:has(.short-period) span:not(.short-period) {
+    display: none;
+  }
+  .period-toggle .short-period {
+    display: block;
+  }
+}
+@container log (max-width:745px) {
+  .history-filter h3 {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .period-toggle:not([data-active='true']) span {
+    display: none;
+  }
+  .hash-actions button {
+    padding: 4px 3px;
+  }
+  .hash-actions,
+  .inspector-tabs {
+    gap: 1px;
+  }
+  .inspector-tabs button {
+    font-size: 12px;
+    padding: 7px 5px;
+  }
+  .inspector-tabs {
+    padding-inline: 6px;
+  }
+  .log-scope {
+    padding: 0 10px 10px;
+  }
+  .history-filter .search input {
+    min-width: 0;
+  }
+  .history-filter .search {
+    padding-inline: 6px;
+  }
+  .history-filter .git-field {
+    min-width: 100px;
+  }
+  .revision-meta {
+    padding: 8px 10px;
+  }
+  .author-and-date {
+    gap: 6px;
+  }
+  .author-and-date > button {
+    max-width: 34%;
+  }
+  .commit-metadata,
+  .commit-refs,
+  .merge-details {
+    padding: 10px;
+  }
+}
+@container commits (max-width:280px) {
+  .revision-row {
+    gap: 5px;
+    padding: 0 6px;
+  }
+  .revision-text small {
+    gap: 5px;
+  }
+  .revision-text small code {
+    display: none;
+  }
+  .revision-text time {
+    font-size: 11px;
+  }
+  .revision-row .graph {
+    max-width: 55px;
+  }
+  .log-caption {
+    padding-inline: 9px;
+    gap: 4px;
+  }
+  .log-caption small {
+    font-size: 11px;
+  }
+}

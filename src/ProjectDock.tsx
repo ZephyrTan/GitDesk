@@ -1,11 +1,12 @@
 import { notify } from './toast'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { ChevronDown, ChevronUp, Plus, RefreshCw, Square, TerminalSquare, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Plus, RefreshCw, RotateCw, Square, TerminalSquare, X } from 'lucide-react'
 import { name, type Source } from './model'
 import {
   neighbourAfterClose,
   projectGroups,
+  restartPlan,
   resumeProject,
   resumeTab,
   runtime,
@@ -14,6 +15,7 @@ import {
   type Tools,
   type Project,
 } from './projectTools'
+import { ContextMenu, contextTrigger, type MenuPosition } from './ContextMenu'
 import { ScriptList } from './ScriptList'
 import { ResizeHandle } from './ResizeHandle'
 import './projectDock.css'
@@ -57,13 +59,18 @@ export function ProjectDock({
   const [active, activate] = useState<number>()
   const [ending, end] = useState<number>()
   const [collapsed, collapse] = useState(false)
-  const [activity, working] = useState<'launch' | 'close'>()
+  const [menu, setMenu] = useState<MenuPosition & { id: number }>()
+  const [preview, setPreview] = useState<number>()
+  const retry = sessions.find((s) => s.id === preview && s.source === target.source && s.root === target.root)
+  const stopping = useRef<number | undefined>(undefined)
+  const [activity, working] = useState<'launch' | 'close' | 'restart'>()
   const busy = !!activity
   const groups = useMemo(() => projectGroups(projects, sessions), [projects, sessions])
   const group = groups.find((g) => g.project.source === target.source)
   // The scan list is briefly empty when workspaces change. Keep mounted PTYs alive.
   const projectTabs = group?.tabs ?? sessions.filter((tab) => tab.source === target.source)
   const tabs = allSessions ? sessions : projectTabs
+  const menuTab = menu && !collapsed ? tabs.find((t) => t.id === menu.id && t.script) : undefined
   const lastTab = useRef(new Map<string, number>())
   const pending = tabs.find((s) => s.id === ending && !s.exit)
   const ticket = useRef(0)
@@ -74,43 +81,77 @@ export function ProjectDock({
   const { node, missing, canRun } = tools
     ? runtime(tools, source?.node)
     : { node: undefined, missing: false, canRun: false }
-  const launch = async (project: Project, info: Tools, selected?: string, script?: string) => {
-    if (starting.current) return
-    if (sessions.length >= 8) {
+  async function launch(
+    project: Project,
+    intent: { node?: string; script?: string; manifest?: string } | { restart: Session },
+  ) {
+    if (starting.current || busy) return
+    const previous = 'restart' in intent ? intent.restart : undefined
+    if (!previous && sessions.length >= 8) {
       setError('最多保留 8 个会话，请先关闭一个。')
       return
     }
     starting.current = true
-    working('launch')
+    working(previous ? 'restart' : 'launch')
     setError('')
-    const sequence = ticket.current
+    end(undefined)
+    const sequence = ++ticket.current
+    let stopped = false
     try {
       await saved()
-      const id = await invoke<number>('terminal_start', {
-        request: { path: project.root, node: selected, script, manifest: script ? info.manifest : undefined },
-      })
+      if (ticket.current !== sequence) return
+      let request: { node?: string; script?: string; manifest?: string }
+      if ('restart' in intent) {
+        const tab = intent.restart
+        const owner = sources.find((s) => s.root === tab.source)
+        if (!owner || project.unavailable) throw new Error('原项目不可用，请刷新后重试。')
+        const fresh = await invoke<Tools>('project_tools', { path: project.root })
+        if (ticket.current !== sequence) return
+        const plan = restartPlan(tab, fresh, owner.node)
+        setTarget(project)
+        setTools(fresh)
+        collapse(false)
+        if (plan.review) {
+          setPreview(tab.id)
+          show('scripts')
+          notify('package.json 已变化，请核对最新命令后再运行。原会话已保留。', 'warning')
+          return
+        }
+        request = { node: plan.node, script: plan.script, manifest: plan.manifest }
+        if (!tab.exit) {
+          stopping.current = tab.id
+          await invoke('terminal_close', { id: tab.id })
+          stopped = true
+          running.delete(tab.id)
+          setSessions((prev) => prev.map((t) => (t.id === tab.id ? { ...t, exit: '已停止' } : t)))
+          if (ticket.current !== sequence) return
+        }
+      } else request = intent
+      const id = await invoke<number>('terminal_start', { request: { path: project.root, ...request } })
       if (ticket.current !== sequence) {
         await invoke('terminal_close', { id })
         return
       }
+      setPreview(undefined)
       running.set(id, project.source)
+      const session = { id, root: project.root, source: project.source, ...request }
+      setSessions((prev) =>
+        previous ? prev.map((t) => (t.id === previous.id ? session : t)) : [...prev, session],
+      )
+      const action = previous ? ' 已重新运行' : ' 已启动'
       notify(
-        name(project.root) + ' · ' + (script ? 'npm ' + script + ' 已启动' : '终端已打开'),
+        name(project.root) + ' · ' + (request.script ? 'npm ' + request.script + action : '终端已打开'),
         'success',
         'session-' + id,
       )
-      setSessions((prev) => [
-        ...prev,
-        { id, root: project.root, source: project.source, node: selected, script },
-      ])
       lastTab.current.set(project.source, id)
       activate(id)
       show('terminal')
-      end(undefined)
       collapse(false)
     } catch (e) {
-      setError(String(e))
+      setError((stopped ? '原脚本已停止，重新运行失败。' : '') + String(e))
     } finally {
+      stopping.current = undefined
       starting.current = false
       working(undefined)
     }
@@ -121,6 +162,7 @@ export function ProjectDock({
       return
     }
     const seq = ++ticket.current
+    setPreview(undefined)
     setTarget(project)
     show(action)
     end(undefined)
@@ -134,7 +176,7 @@ export function ProjectDock({
       setTools(data)
       const version = runtime(data, sources.find((s) => s.root === project.source)?.node)
       if (version.missing) notify('未找到所选 Node 版本，请重新选择', 'warning')
-      else if (start) await launch(project, data, version.node)
+      else if (start) await launch(project, { node: version.node })
     } catch (e) {
       if (ticket.current === seq) setError(String(e))
     }
@@ -186,6 +228,7 @@ export function ProjectDock({
     return () => observer.disconnect()
   }, [allSessions, collapsed, visible?.id])
   const select = (tab: Session) => {
+    setPreview(undefined)
     end(undefined)
     lastTab.current.set(tab.source, tab.id)
     if (tab.source !== target.source || tab.root !== target.root || target.unavailable) {
@@ -205,6 +248,7 @@ export function ProjectDock({
   async function closeTab(tab: Session) {
     if (busy) return
     const sequence = ticket.current
+    stopping.current = tab.id
     working('close')
     setError('')
     end(undefined)
@@ -227,6 +271,7 @@ export function ProjectDock({
     } catch (e) {
       setError(String(e))
     } finally {
+      stopping.current = undefined
       working(undefined)
     }
   }
@@ -312,7 +357,7 @@ export function ProjectDock({
                 ))}
               </select>
             </label>
-            <button disabled={busy || !tools || missing} onClick={() => tools && launch(target, tools, node)}>
+            <button disabled={busy || !tools || missing} onClick={() => tools && launch(target, { node })}>
               <Plus size={14} />
               新终端
             </button>
@@ -337,7 +382,11 @@ export function ProjectDock({
           </>
         )}
         <span className="grow" />
-        {busy && <small role="status">{activity === 'close' ? '关闭中…' : '启动中…'}</small>}
+        {busy && (
+          <small role="status">
+            {activity === 'close' ? '关闭中…' : activity === 'restart' ? '重新运行中…' : '启动中…'}
+          </small>
+        )}
         {!collapsed &&
           !busy &&
           (pending ? (
@@ -405,7 +454,15 @@ export function ProjectDock({
             return (
               <div key={s.id} className={'session-tab' + (pending?.id === s.id ? ' pending-close' : '')}>
                 <button
-                  title={s.source + ' · ' + (s.script || 'zsh') + ' · ' + (s.node || '系统环境')}
+                  {...(s.script ? contextTrigger((position) => setMenu({ ...position, id: s.id })) : {})}
+                  title={
+                    s.source +
+                    ' · ' +
+                    (s.script || 'zsh') +
+                    ' · ' +
+                    (s.node || '系统环境') +
+                    (s.script ? ' · 右键重新运行' : '')
+                  }
                   disabled={busy}
                   aria-pressed={visible?.id === s.id}
                   onClick={() => select(s)}
@@ -430,6 +487,26 @@ export function ProjectDock({
           })}
         </div>
       )}
+      {menu && menuTab && (
+        <ContextMenu target={menu} close={() => setMenu(undefined)} label="脚本操作">
+          <div role="menu" aria-label="脚本操作">
+            <div className="repo-caption" title={menuTab.source}>
+              {name(menuTab.root)} · npm {menuTab.script}
+            </div>
+            <button
+              role="menuitem"
+              disabled={busy}
+              onClick={() => {
+                setMenu(undefined)
+                void launch(resumeProject(menuTab, projects), { restart: menuTab })
+              }}
+            >
+              <RotateCw size={15} />
+              重新运行
+            </button>
+          </div>
+        </ContextMenu>
+      )}
       <div className="dock-work" hidden={collapsed}>
         <Suspense fallback={<div className="tool-empty">正在连接终端…</div>}>
           {sessions.map((s) => (
@@ -437,8 +514,10 @@ export function ProjectDock({
               key={s.id}
               id={s.id}
               active={!collapsed && visible?.id === s.id}
+              isClosing={() => stopping.current === s.id || !running.has(s.id)}
               onExit={(exit) => {
-                if (running.delete(s.id) && exit !== '连接中断') {
+                if (stopping.current === s.id || !running.delete(s.id)) return
+                if (exit !== '连接中断') {
                   const subject = name(s.root) + ' · ' + (s.script ? 'npm ' + s.script : '终端')
                   notify(
                     subject + ' · ' + exit,
@@ -448,7 +527,9 @@ export function ProjectDock({
                 }
                 setSessions((prev) => prev.map((t) => (t.id === s.id ? { ...t, exit } : t)))
               }}
-              onError={(reason) => setError(name(s.root) + ' · ' + reason)}
+              onError={(reason) =>
+                stopping.current !== s.id && running.has(s.id) && setError(name(s.root) + ' · ' + reason)
+              }
             />
           ))}
         </Suspense>
@@ -459,11 +540,16 @@ export function ProjectDock({
             <div className="tool-empty">{error ? '请刷新重试' : '正在读取项目配置…'}</div>
           ) : pane === 'scripts' ? (
             <ScriptList
-              key={target.root + tools.manifest}
+              key={JSON.stringify([target.root, tools.manifest, retry?.id])}
+              initial={retry?.script}
               tools={tools}
               node={node}
               disabled={!canRun || busy}
-              run={(script) => launch(target, tools, node, script)}
+              run={(script) =>
+                retry && script === retry.script
+                  ? launch(target, { restart: { ...retry, manifest: tools.manifest } })
+                  : launch(target, { node, script, manifest: tools.manifest })
+              }
             />
           ) : (
             <div className="tool-empty">

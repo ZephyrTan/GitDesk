@@ -1,0 +1,134 @@
+.quick-open[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 82vw);
+  max-height: min(590px, 80vh);
+  overflow: hidden;
+  margin-top: min(15vh, 125px);
+}
+.quick-field,
+.quick-tabs,
+.quick-footer,
+.quick-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+}
+.quick-field {
+  padding: 12px 16px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.quick-field input {
+  font-size: 16px;
+  color: var(--text-strong);
+  background: transparent;
+  outline: none;
+  border: none;
+  flex: 1;
+  min-width: 0;
+}
+.quick-field:focus-within {
+  box-shadow: inset 3px 0 var(--blue);
+}
+.quick-tabs {
+  padding: 10px 14px 5px;
+  gap: 5px;
+}
+.quick-tabs button {
+  color: var(--muted);
+  padding: 6px 10px;
+  gap: 5px;
+}
+.quick-tabs button[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--selected);
+  font-weight: 600;
+}
+.quick-tabs small,
+.quick-row strong,
+.quick-row small,
+.quick-row kbd {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-tabs small {
+  max-width: 48%;
+}
+#quick-rows {
+  padding: 3px 8px 8px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.quick-row {
+  color: var(--text-label);
+  padding: 8px 12px;
+  gap: 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-height: 37px;
+}
+.quick-row strong {
+  font-weight: 530;
+}
+.quick-row > div {
+  min-width: 0;
+  flex: 1;
+}
+.quick-row[aria-selected='true'] {
+  background: var(--selected);
+  color: var(--accent-text);
+}
+.quick-row small {
+  margin-top: 2px;
+}
+.quick-row kbd {
+  max-width: 35%;
+}
+.quick-footer {
+  background: var(--pale);
+  color: var(--muted);
+  font-size: 12px;
+  gap: 4px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+.quick-footer svg:nth-child(3) {
+  margin-left: 12px;
+}
+.file-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font:
+    700 10.5px/1 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  letter-spacing: -0.4px;
+  color: var(--muted);
+}
+.glyph-blue {
+  color: var(--text-link);
+}
+.glyph-green {
+  font-size: 12px;
+  color: var(--positive);
+}
+.glyph-gold {
+  color: var(--caution);
+}
+.glyph-purple {
+  color: var(--syntax-keyword);
+  font-size: 14px;
+}
+.glyph-red {
+  color: var(--negative);
+  font-size: 12px;
+}

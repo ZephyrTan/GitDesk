@@ -1,4 +1,4 @@
-use super::{command::Repository, history, Preview, STALE};
+use super::{command::Repository, history, push_sync, Preview, STALE};
 use crate::repo::{hash, verify_oid, Result};
 
 pub(super) fn names(r: &Repository) -> Result<Vec<String>> {
@@ -39,7 +39,7 @@ pub(super) fn target(r: &Repository, n: &str, push: bool) -> Result<String> {
     }
     Ok(url)
 }
-fn tip(r: &Repository, n: &str, branch: &str) -> Result<String> {
+pub(super) fn tip(r: &Repository, n: &str, branch: &str) -> Result<String> {
     let target = format!("refs/heads/{branch}");
     let result = r.run(&["ls-remote", "--refs", n, &target])?;
     if result.is_empty() {
@@ -58,34 +58,82 @@ pub(super) fn plan_fetch(r: &Repository, n: &str, p: &mut Preview) -> Result<()>
     Ok(())
 }
 
+fn check_name(r: &Repository, name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.len() > 255
+        || name == "HEAD"
+        || name.starts_with('-')
+        || name.starts_with("refs/")
+        || name.contains('\0')
+        || r.call(
+            &["check-ref-format", &format!("refs/heads/{name}")],
+            None,
+            None,
+        )?
+        .code
+            != 0
+    {
+        return Err("请填写有效的分支名，不含远端前缀或完整引用路径。".into());
+    }
+    Ok(())
+}
+
+pub(super) fn local_tip(r: &Repository, source: &str) -> Result<String> {
+    check_name(r, source)?;
+    let id = r
+        .run(&[
+            "show-ref",
+            "--verify",
+            "--hash",
+            &format!("refs/heads/{source}"),
+        ])
+        .map_err(|_| "本地源分支不存在，请刷新后重新选择。")?;
+    if !verify_oid(&id) {
+        return Err(STALE.into());
+    }
+    Ok(id)
+}
+
 pub(super) fn plan_push(
     r: &Repository,
     n: &str,
+    dest: &str,
     p: &mut Preview,
     after_commit: bool,
 ) -> Result<()> {
-    let url = target(r, n, true)?;
-    p.binding = hash(url.as_bytes());
-    if p.branch == "master" && url.to_ascii_lowercase().contains("gitlab.com") {
-        return Err("此项目的 master 只能通过 GitLab 合并请求更新。".into());
-    }
-    p.target = format!("{n}/{}", p.branch);
-    let remote = tip(r, n, &p.branch)?;
+    bind_push(r, n, dest, p)?;
+    let remote = tip(r, n, dest)?;
     if !after_commit && remote == p.head {
         p.blocked = "远端已是这个版本，无需推送。".into();
         return Ok(());
     }
     if !remote.is_empty() && remote != p.head {
-        if p.head.is_empty()
-            || r.call(
-                &["merge-base", "--is-ancestor", &remote, &p.head],
-                None,
-                None,
-            )?
-            .code
-                != 0
+        if p.head.is_empty() {
+            return Err("远端已有历史，请先在本地建立共同起点。".into());
+        }
+        if r.call(
+            &["merge-base", "--is-ancestor", &remote, &p.head],
+            None,
+            None,
+        )?
+        .code
+            != 0
         {
-            return Err("远端分支已有本地未包含的提交。请先获取并合并，不会强推。".into());
+            p.sync = true;
+            p.commits = history(r, &p.head)?;
+            p.other = remote;
+            let start = if after_commit {
+                "先提交勾选内容，再拉取"
+            } else {
+                "先拉取"
+            };
+            let next = if p.branch == dest {
+                "同步本地同名分支，再推送。没有待推提交时仅同步。"
+            } else {
+                "在临时工作区把源分支合入远端目标后推送。不会把目标的改动合回源分支。"
+            };
+            p.summary = format!("{start} {}（{}），{next}", p.target, &p.other[..10]);
+            return Ok(());
         }
         p.commits = history(r, &format!("{remote}..{}", p.head))?;
     } else if remote.is_empty() && !p.head.is_empty() {
@@ -98,14 +146,15 @@ pub(super) fn plan_push(
             "更新"
         };
         format!(
-            "在 {} 提交勾选的 {} 个文件，再{operation}远端同名分支 {} 并推送。",
+            "在 {} 提交勾选的 {} 个文件，再{operation}远端分支 {} 并推送。",
             p.branch,
             p.files.len(),
             p.target
         )
     } else if remote.is_empty() {
         format!(
-            "确认后将在 {n} 新建同名远端分支并推送到 {}。下方为当前分支历史。",
+            "确认后新建远端分支 {}，推送源分支的提交 {}。",
+            p.target,
             &p.head[..10]
         )
     } else {
@@ -119,38 +168,65 @@ pub(super) fn plan_push(
     Ok(())
 }
 
-pub(super) fn push_after_commit(r: &Repository, n: &str, p: &Preview) -> Result<String> {
+pub(super) fn push_after_commit(
+    r: &Repository,
+    n: &str,
+    dest: &str,
+    p: &Preview,
+    conflict: &mut Option<push_sync::Pending>,
+) -> Result<String> {
     // Hooks may have changed the remote or branch while the local commit was created.
     r.require_idle()?;
     if hash(target(r, n, true)?.as_bytes()) != p.binding
-        || tip(r, n, &p.branch)? != p.other
+        || tip(r, n, dest)? != p.other
         || r.branch()? != p.branch
         || r.head()? != p.head
     {
         return Err("远端或分支已变化，已停止推送。".into());
     }
-    execute(r, n, true, p)
+    execute_push(r, n, dest, p, conflict)
 }
-pub(super) fn execute(r: &Repository, n: &str, push: bool, p: &Preview) -> Result<String> {
-    if hash(target(r, n, push)?.as_bytes()) != p.binding {
+pub(super) fn fetch(r: &Repository, n: &str, spec: &str) -> Result<()> {
+    r.run(&[
+        "fetch",
+        "--atomic",
+        "--no-prune",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--refmap=",
+        n,
+        spec,
+    ])?;
+    Ok(())
+}
+
+pub(super) fn execute_fetch(r: &Repository, n: &str, p: &Preview) -> Result<String> {
+    if hash(target(r, n, false)?.as_bytes()) != p.binding {
         return Err(STALE.into());
     }
-    if !push {
-        let spec = format!("refs/heads/*:refs/remotes/{n}/*");
-        r.run(&[
-            "fetch",
-            "--atomic",
-            "--no-prune",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-            "--refmap=",
-            n,
-            &spec,
-        ])?;
-        return Ok(format!("已获取 {n} 的远端分支，当前工作区未切换。"));
+    let spec = format!("refs/heads/*:refs/remotes/{n}/*");
+    fetch(r, n, &spec)?;
+    Ok(format!("已获取 {n} 的远端分支，当前工作区未切换。"))
+}
+
+pub(super) fn execute_push(
+    r: &Repository,
+    n: &str,
+    dest: &str,
+    p: &Preview,
+    conflict: &mut Option<push_sync::Pending>,
+) -> Result<String> {
+    if hash(target(r, n, true)?.as_bytes()) != p.binding || local_tip(r, &p.branch)? != p.head {
+        return Err(STALE.into());
     }
-    let spec = format!("{}:refs/heads/{}", p.head, p.branch);
+    if p.sync {
+        return push_sync::start(r, n, dest, p, conflict);
+    }
+    send(r, n, dest, &p.head)
+}
+pub(super) fn send(r: &Repository, n: &str, dest: &str, id: &str) -> Result<String> {
+    let spec = format!("{id}:refs/heads/{dest}");
     let sent = r.run(&[
         "push",
         "--no-follow-tags",
@@ -159,16 +235,25 @@ pub(super) fn execute(r: &Repository, n: &str, push: bool, p: &Preview) -> Resul
         n,
         &spec,
     ]);
-    let latest = tip(r, n, &p.branch);
-    if latest.as_ref() == Ok(&p.head) {
-        return Ok(format!(
-            "已核对 {}，远端提交为 {}。",
-            p.target,
-            &p.head[..10]
-        ));
+    let latest = tip(r, n, dest);
+    if latest.as_deref() == Ok(id) {
+        return Ok(format!("已核对 {n}/{dest}，远端提交为 {}。", &id[..10]));
     }
     if let Err(e) = sent {
         return Err(format!("{e} 远端未核实为目标版本，请先检查再重试。"));
     }
     Err("推送命令已返回，但远端未能核实为目标版本。请先获取并检查，勿重复推送。".into())
+}
+
+pub(super) fn bind_push(r: &Repository, n: &str, dest: &str, p: &mut Preview) -> Result<()> {
+    check_name(r, dest)?;
+    let url = target(r, n, true)?;
+    p.binding = hash(url.as_bytes());
+    if dest == "master" && url.to_ascii_lowercase().contains("gitlab.com") {
+        return Err("此项目的 master 只能通过 GitLab 合并请求更新。".into());
+    }
+    p.target = format!("{n}/{dest}");
+    p.guard = super::important(dest).then(|| dest.to_owned());
+    p.protect = p.guard.is_some() || super::important(&p.branch);
+    Ok(())
 }

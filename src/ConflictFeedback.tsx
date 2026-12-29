@@ -50,7 +50,7 @@ function FeedbackDialog({ context, sample, editor, close }: DialogProps) {
   const [error, setError] = useState('')
   const [copying, setCopying] = useState(false)
   const [copied, setCopied] = useState(false)
-  const { path, branch, head, source, original } = context
+  const { path, branch, head, source, original, push } = context
   const pending = editor ? editor.total - editor.resolved.length : 0
   const loading = !data && !error
   const text = data ? feedbackText(data, sample) : ''
@@ -68,7 +68,12 @@ function FeedbackDialog({ context, sample, editor, close }: DialogProps) {
     const load = sample
       ? Promise.resolve(sampleFeedback({ path, branch, head, source, original }))
       : invoke<Feedback>('git_conflict_feedback', {
-          request: { path, branch, head, action: { kind: 'merge', source } },
+          request: {
+            path,
+            branch,
+            head,
+            action: push ? { kind: 'pushMerge', route: push } : { kind: 'merge', source },
+          },
           original,
           scope,
         })
@@ -85,7 +90,7 @@ function FeedbackDialog({ context, sample, editor, close }: DialogProps) {
     return () => {
       active = false
     }
-  }, [path, branch, head, source, original, sample, currentOnly, editor])
+  }, [path, branch, head, source, original, push, sample, currentOnly, editor])
   function select(current: boolean) {
     if (currentOnly === current || copying) return
     setCopied(false)

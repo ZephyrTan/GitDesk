@@ -1,13 +1,22 @@
 import { useMemo, useState } from 'react'
 import { ResizeHandle } from './ResizeHandle'
 import { Play, Search } from 'lucide-react'
-import { findScripts, scriptSteps, type Tools } from './projectTools'
+import { findScripts, runnableScript, scriptSteps, type Tools } from './projectTools'
 
-type Props = { tools: Tools; disabled: boolean; node?: string; run: (script: string) => void }
+type Props = {
+  initial?: string
+  tools: Tools
+  disabled: boolean
+  node?: string
+  run: (script: string) => void
+}
 
-export function ScriptList({ tools, disabled, node, run }: Props) {
+export function ScriptList({ initial, tools, disabled, node, run }: Props) {
   const [query, setQuery] = useState('')
-  const [chosen, choose] = useState<string>()
+  const [chosen, choose] = useState(initial)
+  const start = (key: string) => {
+    if (!disabled && runnableScript(key)) run(key)
+  }
   const [limit, setLimit] = useState(50)
   const keys = useMemo(() => Object.keys(tools.scripts), [tools])
   const matches = useMemo(() => findScripts(keys, query), [keys, query])
@@ -34,7 +43,13 @@ export function ScriptList({ tools, disabled, node, run }: Props) {
         </label>
         <div className="script-list">
           {matches.slice(0, limit).map((key) => (
-            <button key={key} title={key} aria-pressed={chosen === key} onClick={() => choose(key)}>
+            <button
+              key={key}
+              title={key + ' · 单击预览，双击运行'}
+              aria-pressed={chosen === key}
+              onClick={() => choose(key)}
+              onDoubleClick={() => start(key)}
+            >
               <span>{key || '（空名称）'}</span>
             </button>
           ))}
@@ -43,7 +58,7 @@ export function ScriptList({ tools, disabled, node, run }: Props) {
         </div>
       </div>
       {chosen === undefined ? (
-        <div className="tool-empty">选择左侧脚本，核对命令后运行。</div>
+        <div className="tool-empty">单击脚本预览命令，双击直接运行。</div>
       ) : (
         <div className="script-preview">
           <div className="command-lines">
@@ -58,11 +73,11 @@ export function ScriptList({ tools, disabled, node, run }: Props) {
             <small>{node ? 'Node ' + node + ' · ' : ''}只运行你信任的项目脚本</small>
             <button
               className="primary"
-              disabled={disabled || !chosen || /^-|[\x00-\x1F\x7F]/.test(chosen)}
-              onClick={() => run(chosen)}
+              disabled={disabled || !runnableScript(chosen)}
+              onClick={() => start(chosen)}
             >
               <Play size={14} />
-              运行脚本
+              {initial === chosen ? '重新运行' : '运行脚本'}
             </button>
           </div>
         </div>
